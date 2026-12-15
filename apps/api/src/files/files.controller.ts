@@ -63,6 +63,7 @@ export class FilesController {
     );
     res.setHeader('Content-Type', file.mimeType);
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
 
     fs.createReadStream(file.storagePath).pipe(res);
   }

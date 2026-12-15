@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { AppRole, NotificationPreference } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { AuthService } from '../auth/auth.service';
+import { AuthService, validatePasswordStrength } from '../auth/auth.service';
 import { AuditService } from '../common/audit.service';
 import { formatUserDisplayName } from '@superbee/shared';
 import { AuthenticatedUser } from '../auth/roles.decorator';
@@ -156,22 +156,24 @@ export class UsersService {
    * BR-35: An Administrator setting someone else's password sets mustChangePassword = true.
    */
   async resetPassword(actorId: number, userId: number, newPassword: string) {
-    if (!newPassword || newPassword.length < 8) {
-      throw new BadRequestException('Password must be at least 8 characters.');
-    }
+    validatePasswordStrength(newPassword);
     const existing = await this.prisma.user.findUnique({ where: { id: userId } });
     if (!existing) {
       throw new NotFoundException('User not found.');
     }
 
     const passwordHash = await this.authService.hashPassword(newPassword);
-    await this.prisma.user.update({
-      where: { id: userId },
-      data: {
-        passwordHash,
-        mustChangePassword: actorId !== userId,
-      },
-    });
+    await this.prisma.$transaction([
+      this.prisma.user.update({
+        where: { id: userId },
+        data: {
+          passwordHash,
+          mustChangePassword: actorId !== userId,
+        },
+      }),
+      // Invalidate active sessions when admin resets password
+      this.prisma.session.deleteMany({ where: { userId } }),
+    ]);
 
     await this.audit.log({
       actorId,

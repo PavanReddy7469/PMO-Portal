@@ -19,6 +19,24 @@ export function hashToken(raw: string): string {
   return crypto.createHash('sha256').update(raw).digest('hex');
 }
 
+export function validatePasswordStrength(plain: string): void {
+  if (!plain || plain.length < 8) {
+    throw new BadRequestException(
+      'Password must be at least 8 characters long.',
+    );
+  }
+  if (plain.length > 128) {
+    throw new BadRequestException(
+      'Password must not exceed 128 characters.',
+    );
+  }
+  if (!/[A-Za-z]/.test(plain) || !/[0-9!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?]/.test(plain)) {
+    throw new BadRequestException(
+      'Password must include at least one letter and one number or symbol.',
+    );
+  }
+}
+
 @Injectable()
 export class AuthService {
   private readonly failedAttempts = new Map<
@@ -158,11 +176,7 @@ export class AuthService {
     currentPassword: string,
     newPassword: string,
   ): Promise<{ ok: true }> {
-    if (!newPassword || newPassword.length < 8) {
-      throw new BadRequestException(
-        'New password must be at least 8 characters long.',
-      );
-    }
+    validatePasswordStrength(newPassword);
     if (currentPassword === newPassword) {
       throw new BadRequestException(
         'New password must be different from your current password.',
@@ -180,13 +194,17 @@ export class AuthService {
     }
 
     const newHash = await this.hashPassword(newPassword);
-    await this.prisma.user.update({
-      where: { id: userId },
-      data: {
-        passwordHash: newHash,
-        mustChangePassword: false,
-      },
-    });
+    await this.prisma.$transaction([
+      this.prisma.user.update({
+        where: { id: userId },
+        data: {
+          passwordHash: newHash,
+          mustChangePassword: false,
+        },
+      }),
+      // Revoke all existing sessions on password change
+      this.prisma.session.deleteMany({ where: { userId } }),
+    ]);
 
     await this.audit.log({
       actorId: userId,

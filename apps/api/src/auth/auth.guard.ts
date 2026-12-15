@@ -41,6 +41,24 @@ export class AuthGuard implements CanActivate {
       throw new UnauthorizedException('Authentication required.');
     }
 
+    // CSRF Origin protection for cookie-authenticated state-changing requests
+    if (
+      user.authMethod === 'session' &&
+      ['POST', 'PUT', 'PATCH', 'DELETE'].includes(
+        (request.method || '').toUpperCase(),
+      )
+    ) {
+      const origin = request.headers?.origin;
+      if (origin) {
+        const allowedOrigin = new URL(
+          process.env.APP_URL || 'http://localhost:5173',
+        ).origin;
+        if (origin !== allowedOrigin) {
+          throw new ForbiddenException('Cross-origin state-changing request refused.');
+        }
+      }
+    }
+
     request.user = user;
 
     // BR-36: While mustChangePassword is set, refuse all web/API routes

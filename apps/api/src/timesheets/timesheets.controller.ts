@@ -15,6 +15,7 @@ import {
   IsBoolean,
   IsEnum,
   IsInt,
+  IsNotEmpty,
   IsOptional,
   IsString,
   ValidateNested,
@@ -30,6 +31,7 @@ class TimeEntryDto {
   @IsString()
   workDate!: string;
 
+  @IsNotEmpty()
   hours!: string | number;
 
   @IsOptional()

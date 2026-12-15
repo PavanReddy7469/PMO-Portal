@@ -25,6 +25,14 @@ export function getRealExtension(filename: string): string {
   return base.slice(idx + 1).toLowerCase();
 }
 
+/**
+ * Strip path separators, control characters, quotes, and newlines to prevent header injection.
+ */
+export function sanitizeFilename(raw: string): string {
+  const base = path.basename(raw || 'file');
+  return base.replace(/[\r\n\0"\\/]/g, '_').trim() || 'file';
+}
+
 export function assertAllowedUploadFilename(filename: string): string {
   const ext = getRealExtension(filename);
   if (FORBIDDEN_UPLOAD_EXTENSIONS.has(ext)) {
@@ -79,7 +87,8 @@ export class FilesService {
     }
 
     // BR-40: Refuse forbidden markup extensions
-    const ext = assertAllowedUploadFilename(file.originalname);
+    const safeOriginalName = sanitizeFilename(file.originalname);
+    const ext = assertAllowedUploadFilename(safeOriginalName);
 
     const safeFilename = `${crypto.randomUUID()}${ext ? `.${ext}` : ''}`;
     const projectDir = path.join(this.uploadDir, String(task.projectId));
@@ -93,7 +102,7 @@ export class FilesService {
         taskId: task.id,
         uploaderId: user.id,
         filename: safeFilename,
-        originalName: file.originalname,
+        originalName: safeOriginalName,
         mimeType: file.mimetype || 'application/octet-stream',
         sizeBytes: file.size,
         storagePath: fullPath,
@@ -129,6 +138,13 @@ export class FilesService {
     if (!file) throw new NotFoundException('File not found.');
 
     await this.projectsService.assertProjectAccess(file.projectId, user);
+
+    if (file.storagePath) {
+      const resolved = path.resolve(file.storagePath);
+      if (!resolved.startsWith(this.uploadDir + path.sep)) {
+        throw new ForbiddenException('Invalid file storage path.');
+      }
+    }
 
     const ext = getRealExtension(file.originalName);
     // BR-41: Legacy markup files (or any markup) must be served as attachment, never inline
