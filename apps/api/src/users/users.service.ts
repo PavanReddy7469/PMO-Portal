@@ -1,0 +1,256 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { AppRole, NotificationPreference } from '@prisma/client';
+import { PrismaService } from '../prisma/prisma.service';
+import { AuthService } from '../auth/auth.service';
+import { AuditService } from '../common/audit.service';
+import { formatUserDisplayName } from '@superbee/shared';
+import { AuthenticatedUser } from '../auth/roles.decorator';
+
+export interface CreateUserInput {
+  username: string;
+  email: string;
+  name: string;
+  employeeId?: string | null;
+  password: string;
+  appRole?: AppRole;
+  isLdap?: boolean;
+}
+
+export interface UpdateUserInput {
+  name?: string;
+  email?: string;
+  employeeId?: string | null;
+  appRole?: AppRole;
+  isActive?: boolean;
+  notificationPreference?: NotificationPreference;
+}
+
+@Injectable()
+export class UsersService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly authService: AuthService,
+    private readonly audit: AuditService,
+  ) {}
+
+  async createUser(actorId: number, input: CreateUserInput) {
+    const username = input.username.trim().toLowerCase();
+    const email = input.email.trim().toLowerCase();
+
+    if (!username || !email || !input.name.trim()) {
+      throw new BadRequestException('Username, email, and name are required.');
+    }
+    if (!input.password || input.password.length < 8) {
+      throw new BadRequestException('Password must be at least 8 characters.');
+    }
+
+    const existing = await this.prisma.user.findFirst({
+      where: { OR: [{ username }, { email }] },
+    });
+    if (existing) {
+      throw new ConflictException('Username or email already exists.');
+    }
+
+    const passwordHash = await this.authService.hashPassword(input.password);
+    const isLdap = Boolean(input.isLdap);
+
+    // BR-35: A new account, other than an LDAP one, must set its own password.
+    const mustChangePassword = !isLdap;
+
+    const user = await this.prisma.user.create({
+      data: {
+        username,
+        email,
+        name: input.name.trim(),
+        employeeId: input.employeeId?.trim() || null,
+        passwordHash,
+        appRole: input.appRole ?? AppRole.USER,
+        isLdap,
+        mustChangePassword,
+        isActive: true,
+      },
+      select: {
+        id: true,
+        username: true,
+        email: true,
+        name: true,
+        employeeId: true,
+        appRole: true,
+        isActive: true,
+        mustChangePassword: true,
+        isLdap: true,
+        notificationPreference: true,
+        createdAt: true,
+      },
+    });
+
+    await this.audit.log({
+      actorId,
+      action: 'USER_CREATED',
+      entityType: 'User',
+      entityId: user.id,
+      metadata: { username: user.username, appRole: user.appRole },
+    });
+
+    return {
+      ...user,
+      displayName: formatUserDisplayName(user.name, user.employeeId),
+    };
+  }
+
+  async updateUser(actorId: number, userId: number, input: UpdateUserInput) {
+    const existing = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!existing) {
+      throw new NotFoundException('User not found.');
+    }
+
+    const updated = await this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+        ...(input.email !== undefined
+          ? { email: input.email.trim().toLowerCase() }
+          : {}),
+        ...(input.employeeId !== undefined
+          ? { employeeId: input.employeeId?.trim() || null }
+          : {}),
+        ...(input.appRole !== undefined ? { appRole: input.appRole } : {}),
+        ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+        ...(input.notificationPreference !== undefined
+          ? { notificationPreference: input.notificationPreference }
+          : {}),
+      },
+      select: {
+        id: true,
+        username: true,
+        email: true,
+        name: true,
+        employeeId: true,
+        appRole: true,
+        isActive: true,
+        mustChangePassword: true,
+        notificationPreference: true,
+      },
+    });
+
+    await this.audit.log({
+      actorId,
+      action: 'USER_UPDATED',
+      entityType: 'User',
+      entityId: userId,
+      metadata: input as unknown as Record<string, unknown>,
+    });
+
+    return {
+      ...updated,
+      displayName: formatUserDisplayName(updated.name, updated.employeeId),
+    };
+  }
+
+  /**
+   * BR-35: An Administrator setting someone else's password sets mustChangePassword = true.
+   */
+  async resetPassword(actorId: number, userId: number, newPassword: string) {
+    if (!newPassword || newPassword.length < 8) {
+      throw new BadRequestException('Password must be at least 8 characters.');
+    }
+    const existing = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!existing) {
+      throw new NotFoundException('User not found.');
+    }
+
+    const passwordHash = await this.authService.hashPassword(newPassword);
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        passwordHash,
+        mustChangePassword: actorId !== userId,
+      },
+    });
+
+    await this.audit.log({
+      actorId,
+      action: 'USER_PASSWORD_RESET',
+      entityType: 'User',
+      entityId: userId,
+    });
+
+    return { ok: true, mustChangePassword: actorId !== userId };
+  }
+
+  /**
+   * Section 6.2: People & Roles list.
+   * Administrators see every project; other people see only projects they share with that person.
+   */
+  async listPeopleAndRoles(viewer: AuthenticatedUser) {
+    const isAdmin = viewer.appRole === AppRole.ADMINISTRATOR;
+
+    let sharedProjectIds: Set<number> | null = null;
+    if (!isAdmin) {
+      const myMemberships = await this.prisma.projectMember.findMany({
+        where: { userId: viewer.id },
+        select: { projectId: true },
+      });
+      sharedProjectIds = new Set(myMemberships.map((m) => m.projectId));
+    }
+
+    const users = await this.prisma.user.findMany({
+      orderBy: { name: 'asc' },
+      select: {
+        id: true,
+        username: true,
+        email: true,
+        name: true,
+        employeeId: true,
+        appRole: true,
+        isActive: true,
+        mustChangePassword: true,
+        notificationPreference: true,
+        projectMemberships: {
+          select: {
+            role: true,
+            project: {
+              select: {
+                id: true,
+                code: true,
+                name: true,
+                isActive: true,
+              },
+            },
+          },
+        },
+      },
+    });
+
+    return users.map((u) => {
+      const visibleProjects = u.projectMemberships
+        .filter((m) => !sharedProjectIds || sharedProjectIds.has(m.project.id))
+        .map((m) => ({
+          projectId: m.project.id,
+          code: m.project.code,
+          name: m.project.name,
+          isActive: m.project.isActive,
+          role: m.role,
+        }));
+
+      return {
+        id: u.id,
+        username: u.username,
+        email: u.email,
+        name: u.name,
+        employeeId: u.employeeId,
+        displayName: formatUserDisplayName(u.name, u.employeeId),
+        appRole: u.appRole,
+        isActive: u.isActive,
+        mustChangePassword: u.mustChangePassword,
+        notificationPreference: u.notificationPreference,
+        projects: visibleProjects,
+      };
+    });
+  }
+}

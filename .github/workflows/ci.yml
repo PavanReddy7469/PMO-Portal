@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+    branches: [master, main]
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: superbee
+          POSTGRES_PASSWORD: superbee_test_password
+          POSTGRES_DB: superbee_pmo_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run prisma:generate
+      - run: npm run build
+      - run: npm test
+        env:
+          DATABASE_URL: postgresql://superbee:superbee_test_password@localhost:5432/superbee_pmo_test?schema=public
+          REDIS_HOST: localhost
+          REDIS_PORT: 6379
+          SESSION_SECRET: ci-test-session-secret-32-characters
+          HEALTHCHECK_TOKEN: ci-healthcheck-token
+          TZ: Asia/Kolkata

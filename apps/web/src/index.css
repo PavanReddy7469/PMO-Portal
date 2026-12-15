@@ -1,0 +1,12 @@
+@import "tailwindcss";
+
+:root {
+  --sb-navy: #1d153d;
+  --sb-navy-light: #2b2057;
+  --sb-amber: #ffbf01;
+  --sb-amber-hover: #e6ac00;
+}
+
+body {
+  font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+}
