@@ -1,7 +1,14 @@
-import { Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  OnModuleInit,
+  OnModuleDestroy,
+  Optional,
+} from '@nestjs/common';
 import * as nodemailer from 'nodemailer';
 import { Queue, Worker } from 'bullmq';
 import { PrismaService } from '../prisma/prisma.service';
+import { BoardGateway } from '../realtime/board.gateway';
 import { getTodayIstDateString } from '../common/date.util';
 
 @Injectable()
@@ -11,7 +18,10 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
   private queue: Queue | null = null;
   private worker: Worker | null = null;
 
-  constructor(private readonly prisma: PrismaService) {
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly gateway?: BoardGateway,
+  ) {
     this.transporter = nodemailer.createTransport({
       host: process.env.SMTP_HOST || 'smtp.gmail.com',
       port: Number(process.env.SMTP_PORT) || 587,
@@ -292,9 +302,11 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
     body: string,
     link?: string,
   ) {
-    return this.prisma.inAppNotification.create({
+    const created = await this.prisma.inAppNotification.create({
       data: { userId, title, body, link: link ?? null },
     });
+    this.gateway?.emitUserNotification(userId, created);
+    return created;
   }
 
   async listInAppNotifications(userId: number) {

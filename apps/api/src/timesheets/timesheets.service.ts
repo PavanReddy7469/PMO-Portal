@@ -3,11 +3,13 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { TimesheetState } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectsService } from '../projects/projects.service';
 import { AuditService } from '../common/audit.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { AuthenticatedUser } from '../auth/roles.decorator';
 import { canPerformAction, formatUserDisplayName } from '@superbee/shared';
 
@@ -42,6 +44,7 @@ export class TimesheetsService {
     private readonly prisma: PrismaService,
     private readonly projectsService: ProjectsService,
     private readonly audit: AuditService,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
   async getOrCreateWeekSheet(
@@ -203,10 +206,30 @@ export class TimesheetsService {
       throw new BadRequestException('Timesheet is already submitted or approved.');
     }
 
-    return this.prisma.timesheet.update({
+    const submitted = await this.prisma.timesheet.update({
       where: { id: timesheetId },
       data: { state: TimesheetState.SUBMITTED },
     });
+
+    const pms =
+      (await this.prisma.projectMember?.findMany?.({
+        where: {
+          projectId: sheet.projectId,
+          role: 'PROJECT_MANAGER',
+          userId: { not: user.id },
+        },
+        select: { userId: true },
+      })) ?? [];
+    for (const pm of pms) {
+      await this.notifications?.createInAppNotification?.(
+        pm.userId,
+        'Timesheet submitted',
+        `${user.name} submitted a weekly timesheet for approval.`,
+        `/projects/${sheet.projectId}`,
+      );
+    }
+
+    return submitted;
   }
 
   async listPendingApprovals(projectId: number, user: AuthenticatedUser) {
@@ -290,6 +313,17 @@ export class TimesheetsService {
       entityId: timesheetId,
       metadata: { projectId: sheet.projectId, targetUserId: sheet.userId },
     });
+
+    if (sheet.userId !== user.id) {
+      await this.notifications?.createInAppNotification?.(
+        sheet.userId,
+        `Timesheet ${decision === 'APPROVED' ? 'approved' : 'rejected'}`,
+        decision === 'APPROVED'
+          ? `${user.name} approved your weekly timesheet.`
+          : `${user.name} rejected your weekly timesheet${note ? `: ${note.trim()}` : '.'}`,
+        `/projects/${sheet.projectId}`,
+      );
+    }
 
     return updated;
   }

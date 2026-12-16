@@ -4,10 +4,12 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { AircraftType, AppRole, TaskStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../common/audit.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { assertNotBackdated } from '../common/date.util';
 import { AuthenticatedUser } from '../auth/roles.decorator';
 import {
@@ -46,6 +48,7 @@ export class ProjectsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
   async getProjectRole(
@@ -498,6 +501,15 @@ export class ProjectsService {
       metadata: { targetUserId, role },
     });
 
+    if (targetUserId !== actor.id) {
+      await this.notifications?.createInAppNotification?.(
+        targetUserId,
+        'Added to project',
+        `${actor.name} added you to a project as ${role.replace(/_/g, ' ').toLowerCase()}.`,
+        `/projects/${projectId}`,
+      );
+    }
+
     return member;
   }
 
@@ -552,6 +564,15 @@ export class ProjectsService {
       entityId: projectId,
       metadata: { targetUserId, oldRole: existing.role, newRole: role },
     });
+
+    if (targetUserId !== actor.id) {
+      await this.notifications?.createInAppNotification?.(
+        targetUserId,
+        'Project role updated',
+        `${actor.name} updated your project role to ${role.replace(/_/g, ' ').toLowerCase()}.`,
+        `/projects/${projectId}`,
+      );
+    }
 
     return updated;
   }

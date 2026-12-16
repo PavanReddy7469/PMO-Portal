@@ -635,6 +635,19 @@ export class TasksService {
       );
     }
 
+    if (
+      input.assigneeId &&
+      input.assigneeId !== existing.assigneeId &&
+      input.assigneeId !== user.id
+    ) {
+      await this.notificationsService?.createInAppNotification?.(
+        input.assigneeId,
+        `Assigned: ${updated.code}`,
+        `${user.name} assigned "${updated.title}" to you.`,
+        `/projects/${existing.projectId}?task=${taskId}`,
+      );
+    }
+
     this.boardGateway.emitProjectEvent(existing.projectId, 'task:updated', updated);
     return updated;
   }
@@ -748,6 +761,19 @@ export class TasksService {
       return row;
     });
 
+    if (
+      updated.assigneeId &&
+      updated.assigneeId !== user.id &&
+      existing.status !== status
+    ) {
+      await this.notificationsService?.createInAppNotification?.(
+        updated.assigneeId,
+        `Status updated: ${updated.code}`,
+        `${user.name} moved "${updated.title}" to ${status.replace(/_/g, ' ')}.`,
+        `/projects/${existing.projectId}?task=${taskId}`,
+      );
+    }
+
     this.boardGateway.emitProjectEvent(existing.projectId, 'task:moved', updated);
     return updated;
   }
@@ -820,7 +846,7 @@ export class TasksService {
     const startDate = assertNotBackdated(input.startDate, null, 'startDate');
     const dueDate = assertNotBackdated(input.dueDate, null, 'dueDate');
 
-    return this.prisma.subtask.create({
+    const created = await this.prisma.subtask.create({
       data: {
         taskId,
         title: input.title.trim(),
@@ -830,6 +856,17 @@ export class TasksService {
         dueDate: dueDate ?? null,
       },
     });
+
+    if (input.assigneeId && input.assigneeId !== user.id) {
+      await this.notificationsService?.createInAppNotification?.(
+        input.assigneeId,
+        `Subtask assigned: ${task.code}`,
+        `${user.name} assigned subtask "${created.title}" to you.`,
+        `/projects/${task.projectId}?task=${taskId}`,
+      );
+    }
+
+    return created;
   }
 
   async updateSubtask(
@@ -895,7 +932,7 @@ export class TasksService {
       'dueDate',
     );
 
-    return this.prisma.subtask.update({
+    const updated = await this.prisma.subtask.update({
       where: { id: subtaskId },
       data: {
         ...(input.title !== undefined ? { title: input.title.trim() } : {}),
@@ -910,6 +947,21 @@ export class TasksService {
         ...(dueDate !== undefined ? { dueDate } : {}),
       },
     });
+
+    if (
+      input.assigneeId &&
+      input.assigneeId !== subtask.assigneeId &&
+      input.assigneeId !== user.id
+    ) {
+      await this.notificationsService?.createInAppNotification?.(
+        input.assigneeId,
+        `Subtask assigned: ${subtask.task.code}`,
+        `${user.name} assigned subtask "${updated.title}" to you.`,
+        `/projects/${subtask.task.projectId}?task=${subtask.taskId}`,
+      );
+    }
+
+    return updated;
   }
 
   /**
@@ -972,6 +1024,15 @@ export class TasksService {
         event: 'COMMENT_ADDED',
       },
     });
+
+    if (task.assigneeId && task.assigneeId !== user.id) {
+      await this.notificationsService?.createInAppNotification?.(
+        task.assigneeId,
+        `New comment on ${task.code}`,
+        `${user.name}: ${content.trim().slice(0, 100)}`,
+        `/projects/${task.projectId}?task=${taskId}`,
+      );
+    }
 
     return comment;
   }

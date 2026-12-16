@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { io } from 'socket.io-client';
 import {
   Home,
   FolderKanban,
@@ -16,6 +17,7 @@ import {
   Bell,
 } from 'lucide-react';
 import { AuthUser, apiFetch } from '../lib/api';
+import { useToast } from './Toast';
 
 interface AppShellProps {
   user: AuthUser;
@@ -32,6 +34,23 @@ export const AppShell: React.FC<AppShellProps> = ({
   const [notifOpen, setNotifOpen] = useState(false);
   const navigate = useNavigate();
   const qc = useQueryClient();
+  const { notify } = useToast();
+
+  useEffect(() => {
+    if (!user?.id) return;
+    const socket = io('/', { withCredentials: true });
+    socket.emit('user:join', { userId: user.id });
+    socket.on('notification:new', (payload: any) => {
+      qc.invalidateQueries({ queryKey: ['in-app-notifications'] });
+      if (payload?.title) {
+        notify(payload.title);
+      }
+    });
+    return () => {
+      socket.emit('user:leave', { userId: user.id });
+      socket.disconnect();
+    };
+  }, [user?.id, qc, notify]);
 
   const { data: notifData } = useQuery({
     queryKey: ['in-app-notifications'],

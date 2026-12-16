@@ -37,6 +37,26 @@ export class BoardGateway {
     }
   }
 
+  @SubscribeMessage('user:join')
+  handleJoinUser(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: { userId: number },
+  ) {
+    if (payload?.userId) {
+      client.join(`user:${payload.userId}`);
+    }
+  }
+
+  @SubscribeMessage('user:leave')
+  handleLeaveUser(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: { userId: number },
+  ) {
+    if (payload?.userId) {
+      client.leave(`user:${payload.userId}`);
+    }
+  }
+
   emitProjectEvent(
     projectId: number,
     event: 'task:created' | 'task:updated' | 'task:moved' | 'task:deleted',
@@ -44,6 +64,12 @@ export class BoardGateway {
   ) {
     if (this.server) {
       this.server.to(`project:${projectId}`).emit(event, data);
+    }
+  }
+
+  emitUserNotification(userId: number, notification: unknown) {
+    if (this.server) {
+      this.server.to(`user:${userId}`).emit('notification:new', notification);
     }
   }
 }

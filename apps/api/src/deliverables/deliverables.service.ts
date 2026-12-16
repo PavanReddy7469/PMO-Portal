@@ -183,6 +183,24 @@ export class DeliverablesService {
       metadata: { taskId, projectId: task.projectId },
     });
 
+    const reviewers =
+      (await this.prisma.projectMember?.findMany?.({
+        where: {
+          projectId: task.projectId,
+          role: { in: ['PROJECT_MANAGER', 'TEAM_LEAD'] },
+          userId: { not: user.id },
+        },
+        select: { userId: true },
+      })) ?? [];
+    for (const r of reviewers) {
+      await this.notificationsService?.createInAppNotification?.(
+        r.userId,
+        `Report pending review: ${task.code}`,
+        `${user.name} submitted "${report.title}" for review.`,
+        `/projects/${task.projectId}?task=${taskId}`,
+      );
+    }
+
     return report;
   }
 
