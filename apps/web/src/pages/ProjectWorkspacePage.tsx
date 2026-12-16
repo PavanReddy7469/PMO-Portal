@@ -12,7 +12,7 @@ import {
 } from '@dnd-kit/core';
 import { io } from 'socket.io-client';
 import { Plus, Search, X, Filter } from 'lucide-react';
-import { apiFetch, ApiError } from '../lib/api';
+import { apiFetch, ApiError, AuthUser } from '../lib/api';
 import { TaskDrawer } from '../components/TaskDrawer';
 import { ProjectGantt } from '../components/ProjectGantt';
 import { useToast } from '../components/Toast';
@@ -103,6 +103,11 @@ export const ProjectWorkspacePage: React.FC = () => {
   const [dueDate, setDueDate] = useState('');
   const [createError, setCreateError] = useState<string | null>(null);
 
+  const { data: authMe } = useQuery({
+    queryKey: ['auth-me'],
+    queryFn: () => apiFetch<AuthUser>('/auth/me'),
+  });
+
   const { data: project } = useQuery({
     queryKey: ['project', pid],
     queryFn: () => apiFetch<any>(`/projects/${pid}`),
@@ -114,6 +119,17 @@ export const ProjectWorkspacePage: React.FC = () => {
     queryFn: () => apiFetch<{ members: any[] }>(`/projects/${pid}/members`),
     enabled: !Number.isNaN(pid),
   });
+
+  const myProjectRole =
+    membersData?.members?.find((m: any) => m.userId === authMe?.id)?.role ?? null;
+  const isAdmin = authMe?.appRole === 'ADMINISTRATOR';
+  const isLeadOrPm =
+    isAdmin ||
+    myProjectRole === 'PROJECT_MANAGER' ||
+    myProjectRole === 'TEAM_LEAD';
+  const canCreateTask = Boolean(authMe) && isLeadOrPm;
+  const canManageSettings = Boolean(authMe) && isLeadOrPm;
+  const canReviewReports = Boolean(authMe) && isLeadOrPm;
 
   const { data: hierarchyData } = useQuery({
     queryKey: ['project-hierarchy', pid],
@@ -281,7 +297,7 @@ export const ProjectWorkspacePage: React.FC = () => {
                 ['gantt', 'Gantt'],
                 ['reports', 'Reports'],
                 ['timesheets', 'Timesheets'],
-                ['settings', 'Settings'],
+                ...(canManageSettings ? ([['settings', 'Settings']] as const) : []),
               ] as const
             ).map(([m, label]) => (
               <button
@@ -296,13 +312,15 @@ export const ProjectWorkspacePage: React.FC = () => {
             ))}
           </div>
 
-          <button
-            onClick={() => setShowCreate(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#1d153d] px-3.5 py-1.5 text-sm font-semibold text-white hover:bg-[#2b2057]"
-          >
-            <Plus className="h-4 w-4 text-[#ffbf01]" />
-            New Task
-          </button>
+          {canCreateTask && (
+            <button
+              onClick={() => setShowCreate(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#1d153d] px-3.5 py-1.5 text-sm font-semibold text-white hover:bg-[#2b2057]"
+            >
+              <Plus className="h-4 w-4 text-[#ffbf01]" />
+              New Task
+            </button>
+          )}
         </div>
       </div>
 
@@ -386,10 +404,16 @@ export const ProjectWorkspacePage: React.FC = () => {
         />
       )}
       {mode === 'reports' && (
-        <ProjectReportsTab projectId={pid} onSelectTask={setSelectedTaskId} />
+        <ProjectReportsTab
+          projectId={pid}
+          canReview={canReviewReports}
+          onSelectTask={openTask}
+        />
       )}
       {mode === 'timesheets' && <ProjectTimesheetsTab projectId={pid} tasks={tasks} />}
-      {mode === 'settings' && project && <ProjectSettingsTab project={project} />}
+      {mode === 'settings' && canManageSettings && project && (
+        <ProjectSettingsTab project={project} />
+      )}
 
       {/* Filter Drawer (Zoho-style) */}
       <FilterDrawer
@@ -713,35 +737,132 @@ const ProjectGanttTab: React.FC<{
 
 const ProjectReportsTab: React.FC<{
   projectId: number;
+  canReview: boolean;
   onSelectTask: (id: number) => void;
-}> = ({ projectId, onSelectTask }) => {
+}> = ({ projectId, canReview, onSelectTask }) => {
+  const qc = useQueryClient();
+  const { notify } = useToast();
   const { data } = useQuery({
     queryKey: ['project-reports', projectId],
     queryFn: () => apiFetch<any>(`/projects/${projectId}/reports`),
   });
   if (!data) return <div className="p-4 text-sm text-slate-500">Loading...</div>;
 
+  const reviewReport = async (reportId: number, action: 'approve' | 'reject') => {
+    try {
+      await apiFetch(`/reports/${reportId}/${action}`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      notify(`Completion report ${action === 'approve' ? 'approved' : 'rejected'}`);
+      qc.invalidateQueries({ queryKey: ['project-reports', projectId] });
+      qc.invalidateQueries({ queryKey: ['project-tasks', projectId] });
+    } catch (err) {
+      notify(err instanceof ApiError ? err.message : 'Review failed', 'error');
+    }
+  };
+
+  const reportPill = (status: string) => {
+    if (status === 'APPROVED') return 'bg-emerald-100 text-emerald-800';
+    if (status === 'REJECTED') return 'bg-red-100 text-red-700';
+    return 'bg-amber-100 text-amber-800';
+  };
+
   return (
-    <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
-      <h3 className="text-sm font-bold text-[#1d153d]">Completion Reports</h3>
-      <div className="divide-y divide-slate-100 text-sm">
-        {data.reports.map((r: any) => (
-          <div key={r.id} className="flex items-center justify-between py-2.5">
-            <div>
-              <button
-                onClick={() => onSelectTask(r.task.id)}
-                className="font-mono text-xs font-bold text-[#1d153d] hover:underline"
-              >
-                {r.task.code}
-              </button>{' '}
-              <span className="font-medium">{r.title}</span>
-            </div>
-            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold">
-              {r.status}
-            </span>
+    <div className="space-y-6">
+      <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-bold text-[#1d153d]">
+            Completion Reports ({data.reports.length})
+          </h3>
+        </div>
+        {data.reports.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-slate-200 p-6 text-center text-xs text-slate-500">
+            No completion reports submitted yet. Open a task and submit a report from its Reports tab.
           </div>
-        ))}
+        ) : (
+          <div className="divide-y divide-slate-100 text-sm">
+            {data.reports.map((r: any) => (
+              <div
+                key={r.id}
+                className="flex flex-wrap items-center justify-between gap-3 py-3"
+              >
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onSelectTask(r.task.id)}
+                      className="font-mono text-xs font-bold text-[#1d153d] hover:underline"
+                    >
+                      {r.task.code}
+                    </button>
+                    <span className="font-semibold text-slate-900">{r.title}</span>
+                  </div>
+                  <div className="text-xs text-slate-500">
+                    Submitted by {r.submitter?.name ?? 'Unknown'}
+                    {r.submittedAt ? ` on ${r.submittedAt.slice(0, 10)}` : ''}
+                    {r.file ? ` · Attachment: ${r.file.originalName}` : ''}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${reportPill(
+                      r.status,
+                    )}`}
+                  >
+                    {r.status.replace(/_/g, ' ')}
+                  </span>
+                  {canReview && r.status === 'PENDING_REVIEW' && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => reviewReport(r.id, 'approve')}
+                        className="rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700"
+                      >
+                        Approve
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => reviewReport(r.id, 'reject')}
+                        className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-semibold text-red-700 hover:bg-red-100"
+                      >
+                        Reject
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
+
+      {data.awaitingTasks && data.awaitingTasks.length > 0 && (
+        <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+          <h3 className="text-sm font-bold text-[#1d153d]">
+            Awaiting Approved Completion Report ({data.awaitingTasks.length})
+          </h3>
+          <div className="divide-y divide-slate-100 text-xs">
+            {data.awaitingTasks.map((t: any) => (
+              <div key={t.id} className="flex items-center justify-between py-2">
+                <button
+                  type="button"
+                  onClick={() => onSelectTask(t.id)}
+                  className="text-left hover:underline"
+                >
+                  <span className="font-mono font-bold text-[#1d153d]">
+                    {t.code}
+                  </span>{' '}
+                  <span className="font-medium text-slate-800">{t.title}</span>
+                </button>
+                <span className="text-slate-500">
+                  {t.assignee?.name ?? 'Unassigned'}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -121,4 +121,36 @@ test.describe('SUPERBEE PMO v2 — Acceptance Checklist E2E', () => {
     await page.getByRole('button', { name: 'Reset' }).click();
     await expect(page.getByRole('button', { name: 'Filter', exact: true })).toBeVisible();
   });
+
+  test('Calendar, Gantt, Reports, People & Roles, and Viewer UI gating work cleanly', async ({
+    page,
+  }) => {
+    await signIn(page, 'pm_user');
+
+    // Calendar
+    await page.getByRole('link', { name: 'Calendar', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Today' })).toBeVisible();
+
+    // People & Roles
+    await page.getByRole('link', { name: 'People & Roles', exact: true }).click();
+    await expect(page.getByText('Project Manager').first()).toBeVisible();
+    await expect(page.getByText('Team Lead').first()).toBeVisible();
+
+    // Gantt & Reports inside MultiCopter Alpha
+    await page.getByRole('link', { name: 'Projects', exact: true }).click();
+    await page.getByRole('link', { name: 'MultiCopter Alpha' }).click();
+    await page.getByRole('button', { name: 'Gantt', exact: true }).click();
+    await expect(page.getByText('SCALE:')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Reports', exact: true }).click();
+    await expect(page.getByText(/Completion Reports/)).toBeVisible();
+
+    // Viewer cannot see + New Task or Settings tab
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await signIn(page, 'viewer_user');
+    await page.getByRole('link', { name: 'Projects', exact: true }).click();
+    await page.getByRole('link', { name: 'MultiCopter Alpha' }).click();
+    await expect(page.getByRole('button', { name: /New Task/ })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Settings', exact: true })).toHaveCount(0);
+  });
 });
