@@ -53,8 +53,31 @@ export class AuthGuard implements CanActivate {
         const allowedOrigin = new URL(
           process.env.APP_URL || 'http://localhost:5173',
         ).origin;
-        if (origin !== allowedOrigin) {
-          throw new ForbiddenException('Cross-origin state-changing request refused.');
+        let originHost = '';
+        try {
+          originHost = new URL(origin).host;
+        } catch {
+          originHost = '';
+        }
+        const forwardedHost = String(
+          request.headers?.['x-forwarded-host'] || request.headers?.host || '',
+        )
+          .split(',')[0]
+          .trim();
+        const isTunnelPreview =
+          process.env.NODE_ENV !== 'production' &&
+          originHost.endsWith('.trycloudflare.com');
+        const isSameForwardedHost =
+          Boolean(forwardedHost) && originHost === forwardedHost;
+
+        if (
+          origin !== allowedOrigin &&
+          !isSameForwardedHost &&
+          !isTunnelPreview
+        ) {
+          throw new ForbiddenException(
+            'Cross-origin state-changing request refused.',
+          );
         }
       }
     }
