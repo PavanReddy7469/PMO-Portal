@@ -153,4 +153,32 @@ test.describe('SUPERBEE PMO v2 — Acceptance Checklist E2E', () => {
     await expect(page.getByRole('button', { name: /New Task/ })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Settings', exact: true })).toHaveCount(0);
   });
+
+  test('Command Palette (Ctrl+K), @mention dropdown positioning, and Subtask edit fields work cleanly', async ({
+    page,
+  }) => {
+    await signIn(page, 'pm_user');
+
+    // Command Palette (Ctrl+K)
+    await page.keyboard.press('Control+k');
+    await expect(
+      page.getByPlaceholder('Type a task code, title, project, or page...'),
+    ).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    // Open Task 1 -> Subtasks edit & Comments @mention dropdown
+    await page.goto('/projects/1?task=1');
+    await page.getByRole('button', { name: /^Subtasks/ }).click();
+    await page.getByTitle('Edit subtask').first().click();
+    await expect(page.getByRole('button', { name: 'Save Subtask' })).toBeVisible();
+
+    await page.getByRole('button', { name: /^Comments/ }).click();
+    const commentInput = page.getByPlaceholder(/Write a comment/);
+    await commentInput.fill('@');
+    const suggestionBtn = page.getByRole('button', { name: /@Sudheep|@Priya/ }).first();
+    await expect(suggestionBtn).toBeVisible();
+    const inputBox = await commentInput.boundingBox();
+    const dropdownBox = await suggestionBtn.boundingBox();
+    expect(inputBox && dropdownBox && dropdownBox.y > inputBox.y).toBeTruthy();
+  });
 });
