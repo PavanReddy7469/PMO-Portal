@@ -62,6 +62,7 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({
   const [editingSubtaskId, setEditingSubtaskId] = useState<number | null>(null);
   const [subEditTitle, setSubEditTitle] = useState('');
   const [subEditDesc, setSubEditDesc] = useState('');
+  const [subEditStatus, setSubEditStatus] = useState('TODO');
   const [subEditAssigneeId, setSubEditAssigneeId] = useState('');
   const [subEditStart, setSubEditStart] = useState('');
   const [subEditDue, setSubEditDue] = useState('');
@@ -593,29 +594,49 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({
                           className="h-4 w-4 rounded border-slate-300"
                         />
                         <div>
-                          <span
-                            className={`text-sm font-medium ${
-                              s.status === 'DONE'
-                                ? 'text-slate-400 line-through'
-                                : 'text-slate-900'
-                            }`}
-                          >
-                            {s.title}
-                          </span>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={`text-sm font-medium ${
+                                s.status === 'DONE'
+                                  ? 'text-slate-400 line-through'
+                                  : 'text-slate-900'
+                              }`}
+                            >
+                              {s.title}
+                            </span>
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                s.status === 'DONE'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : s.status === 'IN_PROGRESS'
+                                    ? 'bg-blue-100 text-blue-800'
+                                    : 'bg-slate-100 text-slate-700'
+                              }`}
+                            >
+                              {s.status === 'IN_PROGRESS'
+                                ? 'In Progress'
+                                : s.status === 'DONE'
+                                  ? 'Done'
+                                  : 'To Do'}
+                            </span>
+                          </div>
                           {s.description && (
-                            <p className="text-xs text-slate-500">{s.description}</p>
+                            <p className="mt-0.5 text-xs text-slate-500">{s.description}</p>
                           )}
                           {(s.startDate || s.dueDate || s.assignee) && (
                             <div className="mt-0.5 text-[11px] text-slate-400">
                               {s.assignee ? `${s.assignee.name} · ` : ''}
-                              {s.startDate ? s.startDate.slice(0, 10) : ''}
-                              {s.dueDate ? ` → ${s.dueDate.slice(0, 10)}` : ''}
+                              {s.startDate ? `Start: ${s.startDate.slice(0, 10)}` : ''}
+                              {s.startDate && s.dueDate ? ' · ' : ''}
+                              {s.dueDate ? `Due: ${s.dueDate.slice(0, 10)}` : ''}
                             </div>
                           )}
                         </div>
                       </div>
                       <div className="flex items-center gap-1">
                         <button
+                          type="button"
+                          title="Edit subtask"
                           onClick={() => {
                             if (editingSubtaskId === s.id) {
                               setEditingSubtaskId(null);
@@ -623,6 +644,7 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({
                               setEditingSubtaskId(s.id);
                               setSubEditTitle(s.title);
                               setSubEditDesc(s.description || '');
+                              setSubEditStatus(s.status || 'TODO');
                               setSubEditAssigneeId(s.assigneeId ? String(s.assigneeId) : '');
                               setSubEditStart(s.startDate ? s.startDate.slice(0, 10) : '');
                               setSubEditDue(s.dueDate ? s.dueDate.slice(0, 10) : '');
@@ -633,6 +655,8 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({
                           <Pencil className="h-3.5 w-3.5" />
                         </button>
                         <button
+                          type="button"
+                          title="Delete subtask"
                           onClick={() => deleteSubtaskMutation.mutate(s.id)}
                           className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
                         >
@@ -649,8 +673,9 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({
                             await apiFetch(`/subtasks/${s.id}`, {
                               method: 'PATCH',
                               body: JSON.stringify({
-                                title: subEditTitle,
+                                title: subEditTitle.trim(),
                                 description: subEditDesc || null,
+                                status: subEditStatus,
                                 assigneeId: subEditAssigneeId ? Number(subEditAssigneeId) : null,
                                 startDate: subEditStart || null,
                                 dueDate: subEditDue || null,
@@ -658,63 +683,105 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({
                             });
                             setEditingSubtaskId(null);
                             setError(null);
+                            notify('Subtask updated');
                             invalidate();
                           } catch (err) {
-                            setError(err instanceof ApiError ? err.message : 'Update failed');
+                            const msg = err instanceof ApiError ? err.message : 'Update failed';
+                            setError(msg);
+                            notify(msg, 'error');
                           }
                         }}
-                        className="mt-2 space-y-2 rounded-lg bg-slate-50 p-3 text-xs"
+                        className="mt-3 space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm"
                       >
-                        <input
-                          required
-                          value={subEditTitle}
-                          onChange={(e) => setSubEditTitle(e.target.value)}
-                          className="w-full rounded border border-slate-300 bg-white px-2.5 py-1"
-                        />
-                        <textarea
-                          rows={2}
-                          value={subEditDesc}
-                          onChange={(e) => setSubEditDesc(e.target.value)}
-                          placeholder="Subtask description..."
-                          className="w-full rounded border border-slate-300 bg-white px-2.5 py-1"
-                        />
-                        <div className="grid grid-cols-3 gap-2">
-                          <select
-                            value={subEditAssigneeId}
-                            onChange={(e) => setSubEditAssigneeId(e.target.value)}
-                            className="rounded border border-slate-300 bg-white px-2 py-1"
-                          >
-                            <option value="">Unassigned</option>
-                            {(membersData?.members ?? []).map((m: any) => (
-                              <option key={m.userId} value={m.userId}>{m.displayName}</option>
-                            ))}
-                          </select>
+                        <div>
+                          <label className="mb-1 block text-xs font-semibold text-slate-600">
+                            Subtask Title *
+                          </label>
                           <input
-                            type="date"
-                            value={subEditStart}
-                            onChange={(e) => setSubEditStart(e.target.value)}
-                            className="rounded border border-slate-300 bg-white px-2 py-1"
-                          />
-                          <input
-                            type="date"
-                            value={subEditDue}
-                            onChange={(e) => setSubEditDue(e.target.value)}
-                            className="rounded border border-slate-300 bg-white px-2 py-1"
+                            required
+                            value={subEditTitle}
+                            onChange={(e) => setSubEditTitle(e.target.value)}
+                            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                           />
                         </div>
-                        <div className="flex justify-end gap-2">
+                        <div>
+                          <label className="mb-1 block text-xs font-semibold text-slate-600">
+                            Description
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={subEditDesc}
+                            onChange={(e) => setSubEditDesc(e.target.value)}
+                            placeholder="Subtask description..."
+                            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                          />
+                        </div>
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                          <div>
+                            <label className="mb-1 block text-xs font-semibold text-slate-600">
+                              Status
+                            </label>
+                            <select
+                              value={subEditStatus}
+                              onChange={(e) => setSubEditStatus(e.target.value)}
+                              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                            >
+                              <option value="TODO">To Do</option>
+                              <option value="IN_PROGRESS">In Progress</option>
+                              <option value="DONE">Done</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="mb-1 block text-xs font-semibold text-slate-600">
+                              Assignee
+                            </label>
+                            <select
+                              value={subEditAssigneeId}
+                              onChange={(e) => setSubEditAssigneeId(e.target.value)}
+                              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                            >
+                              <option value="">Unassigned</option>
+                              {(membersData?.members ?? []).map((m: any) => (
+                                <option key={m.userId} value={m.userId}>{m.displayName}</option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="mb-1 block text-xs font-semibold text-slate-600">
+                              Start Date
+                            </label>
+                            <input
+                              type="date"
+                              value={subEditStart}
+                              onChange={(e) => setSubEditStart(e.target.value)}
+                              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                            />
+                          </div>
+                          <div>
+                            <label className="mb-1 block text-xs font-semibold text-slate-600">
+                              Due Date
+                            </label>
+                            <input
+                              type="date"
+                              value={subEditDue}
+                              onChange={(e) => setSubEditDue(e.target.value)}
+                              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                            />
+                          </div>
+                        </div>
+                        <div className="flex justify-end gap-2 pt-1">
                           <button
                             type="button"
                             onClick={() => setEditingSubtaskId(null)}
-                            className="rounded border border-slate-200 px-2.5 py-1"
+                            className="rounded-lg border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                           >
                             Cancel
                           </button>
                           <button
                             type="submit"
-                            className="rounded bg-[#1d153d] px-3 py-1 font-semibold text-white"
+                            className="rounded-lg bg-[#1d153d] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#2b2057]"
                           >
-                            Save
+                            Save Subtask
                           </button>
                         </div>
                       </form>

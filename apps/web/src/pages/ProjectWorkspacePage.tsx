@@ -1672,8 +1672,20 @@ const GroupedTaskList: React.FC<{
                                   >
                                     {sub.title}
                                   </span>
-                                  <span className="ml-2 rounded bg-slate-200/70 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
-                                    {sub.status}
+                                  <span
+                                    className={`ml-2 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                      sub.status === 'DONE'
+                                        ? 'bg-emerald-100 text-emerald-800'
+                                        : sub.status === 'IN_PROGRESS'
+                                          ? 'bg-blue-100 text-blue-800'
+                                          : 'bg-slate-200/80 text-slate-700'
+                                    }`}
+                                  >
+                                    {sub.status === 'IN_PROGRESS'
+                                      ? 'In Progress'
+                                      : sub.status === 'DONE'
+                                        ? 'Done'
+                                        : 'To Do'}
                                   </span>
                                 </td>
                               </tr>
