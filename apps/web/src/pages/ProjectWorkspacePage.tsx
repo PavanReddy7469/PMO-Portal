@@ -91,6 +91,15 @@ export const ProjectWorkspacePage: React.FC = () => {
     });
   };
   const [showCreate, setShowCreate] = useState(false);
+
+  useEffect(() => {
+    if (!showCreate) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowCreate(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showCreate]);
   const [boardError, setBoardError] = useState<string | null>(null);
 
   // Create task form
@@ -441,8 +450,14 @@ export const ProjectWorkspacePage: React.FC = () => {
 
       {/* Create Task Modal */}
       {showCreate && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
+        <div
+          onClick={() => setShowCreate(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl"
+          >
             <div className="mb-4 flex items-center justify-between">
               <h2 className="text-lg font-bold text-[#1d153d]">Create Task</h2>
               <button onClick={() => setShowCreate(false)}>

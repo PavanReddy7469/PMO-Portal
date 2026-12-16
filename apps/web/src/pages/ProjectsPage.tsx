@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Plus, Users, Archive, RotateCcw, X, Pencil } from 'lucide-react';
@@ -8,7 +8,7 @@ interface ProjectItem {
   id: number;
   name: string;
   code: string;
-  projectType: 'MC' | 'FW' | 'HI';
+  projectType: 'MC' | 'FW' | 'HI' | 'GP';
   isActive: boolean;
   owner: { id: number; displayName: string } | null;
   myRole: string | null;
@@ -59,10 +59,19 @@ export const ProjectsPage: React.FC<{ user: AuthUser }> = ({ user }) => {
 
   // Create form state
   const [name, setName] = useState('');
-  const [projectType, setProjectType] = useState<'MC' | 'FW' | 'HI'>('MC');
+  const [projectType, setProjectType] = useState<'MC' | 'FW' | 'HI' | 'GP'>('MC');
   const [code, setCode] = useState('');
   const [templateKey, setTemplateKey] = useState('');
   const [createError, setCreateError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!showCreate) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowCreate(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showCreate]);
 
   const { data: projects = [], isLoading } = useQuery({
     queryKey: ['projects', filter],
@@ -72,7 +81,7 @@ export const ProjectsPage: React.FC<{ user: AuthUser }> = ({ user }) => {
   const createMutation = useMutation({
     mutationFn: (payload: {
       name: string;
-      projectType: 'MC' | 'FW' | 'HI';
+      projectType: 'MC' | 'FW' | 'HI' | 'GP';
       code?: string;
       templateKey?: string;
     }) =>
@@ -321,8 +330,14 @@ export const ProjectsPage: React.FC<{ user: AuthUser }> = ({ user }) => {
 
       {/* Create Project Modal */}
       {showCreate && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
+        <div
+          onClick={() => setShowCreate(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl"
+          >
             <div className="mb-4 flex items-center justify-between">
               <h2 className="text-lg font-bold text-[#1d153d]">New Project</h2>
               <button onClick={() => setShowCreate(false)}>
@@ -363,16 +378,17 @@ export const ProjectsPage: React.FC<{ user: AuthUser }> = ({ user }) => {
 
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Aircraft Type * (BR-01)
+                  Project Type * (BR-01)
                 </label>
                 <select
                   value={projectType}
-                  onChange={(e) => setProjectType(e.target.value as 'MC' | 'FW' | 'HI')}
+                  onChange={(e) => setProjectType(e.target.value as 'MC' | 'FW' | 'HI' | 'GP')}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 >
                   <option value="MC">MultiCopter (MC)</option>
                   <option value="FW">FixedWing (FW)</option>
                   <option value="HI">HybridAircraft (HI)</option>
+                  <option value="GP">General Project (GP)</option>
                 </select>
               </div>
 
@@ -508,9 +524,23 @@ const MembersModal: React.FC<{ projectId: number; onClose: () => void }> = ({
     (u) => u.isActive && !existingIds.has(u.id),
   );
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div className="w-full max-w-xl rounded-2xl bg-white p-6 shadow-xl">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-xl rounded-2xl bg-white p-6 shadow-xl"
+      >
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-lg font-bold text-[#1d153d]">Project Members</h2>
           <button onClick={onClose}>

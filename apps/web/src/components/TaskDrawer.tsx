@@ -214,9 +214,13 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Task details"
+      onClick={onClose}
       className="fixed inset-0 z-50 flex justify-end bg-black/40"
     >
-      <div className="flex h-full w-full max-w-2xl flex-col bg-white shadow-2xl">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="flex h-full w-full max-w-2xl flex-col bg-white shadow-2xl"
+      >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
           {isLoading || !task ? (

@@ -17,6 +17,7 @@ enum AircraftType {
   MC
   FW
   HI
+  GP
 }
 
 enum TaskStatus {

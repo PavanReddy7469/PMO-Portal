@@ -16,12 +16,14 @@ export enum AircraftType {
   MC = 'MC', // MultiCopter
   FW = 'FW', // FixedWing
   HI = 'HI', // HybridAircraft
+  GP = 'GP', // General Project
 }
 
 export const AIRCRAFT_TYPE_LABELS: Record<AircraftType, string> = {
   [AircraftType.MC]: 'MultiCopter',
   [AircraftType.FW]: 'FixedWing',
   [AircraftType.HI]: 'HybridAircraft',
+  [AircraftType.GP]: 'General Project',
 };
 
 export enum TaskStatus {

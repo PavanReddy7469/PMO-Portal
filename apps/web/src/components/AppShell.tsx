@@ -53,12 +53,36 @@ export const AppShell: React.FC<AppShellProps> = ({
 
   useEffect(() => {
     if (!prefsOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPrefsOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
     apiFetch<{ notificationPreference: 'EMAIL' | 'WEB' | 'DIGEST' }>('/auth/preferences')
       .then((res) => {
         if (res?.notificationPreference) setNotifPref(res.notificationPreference);
       })
       .catch(() => {});
+    return () => window.removeEventListener('keydown', onKey);
   }, [prefsOpen]);
+
+  useEffect(() => {
+    if (!notifOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setNotifOpen(false);
+    };
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && !target.closest('[data-notif-container]')) {
+        setNotifOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('mousedown', onDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('mousedown', onDown);
+    };
+  }, [notifOpen]);
 
   useEffect(() => {
     if (!user?.id) return;
@@ -261,7 +285,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             >
               <Plus className="h-4 w-4" />
             </NavLink>
-            <div className="relative">
+            <div className="relative" data-notif-container>
               <button
                 type="button"
                 onClick={() => setNotifOpen((v) => !v)}
@@ -377,9 +401,13 @@ export const AppShell: React.FC<AppShellProps> = ({
         <div
           role="dialog"
           aria-modal="true"
+          onClick={() => setPrefsOpen(false)}
           className="fixed inset-0 z-[70] flex items-center justify-center bg-black/40 p-4"
         >
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl"
+          >
             <div className="mb-4 flex items-center justify-between">
               <h2 className="text-base font-bold text-[#1d153d]">
                 Notification Preferences

@@ -129,9 +129,13 @@ export const FilterDrawer: React.FC<FilterDrawerProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Filter tasks"
+      onClick={onClose}
       className="fixed inset-0 z-50 flex justify-end bg-black/30"
     >
-      <div className="flex h-full w-full max-w-sm flex-col bg-white shadow-2xl">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="flex h-full w-full max-w-sm flex-col bg-white shadow-2xl"
+      >
         {/* Top Blue/Navy Header */}
         <div className="flex items-center justify-between bg-gradient-to-r from-[#2c5282] to-[#3b82f6] px-5 py-3.5 text-white">
           <span className="text-base font-bold">Filter</span>
