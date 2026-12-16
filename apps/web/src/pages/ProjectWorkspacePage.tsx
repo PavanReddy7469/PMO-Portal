@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -58,6 +58,7 @@ export const ProjectWorkspacePage: React.FC = () => {
     | 'settings'
   >('board');
   const [view, setView] = useState<'open' | 'closed' | 'all' | 'overdue' | 'my'>('all');
+  const [sortBy, setSortBy] = useState('priority:asc');
   const [search, setSearch] = useState('');
   const [filters, setFilters] = useState<TaskFilters>(EMPTY_TASK_FILTERS);
   const [filterOpen, setFilterOpen] = useState(false);
@@ -149,7 +150,7 @@ export const ProjectWorkspacePage: React.FC = () => {
   const filterQs = filtersToQueryString(filters);
   const activeFilterCount = countActiveFilters(filters);
 
-  const { data: tasks = [] } = useQuery({
+  const { data: rawTasks = [] } = useQuery({
     queryKey: ['project-tasks', pid, view, search, filterQs],
     queryFn: () =>
       apiFetch<any[]>(
@@ -159,6 +160,24 @@ export const ProjectWorkspacePage: React.FC = () => {
       ),
     enabled: !Number.isNaN(pid),
   });
+
+  const tasks = useMemo(() => {
+    const copy = [...rawTasks];
+    const [field, dir] = sortBy.split(':');
+    const mult = dir === 'desc' ? -1 : 1;
+    copy.sort((a, b) => {
+      if (field === 'priority') return mult * ((a.priority ?? 99) - (b.priority ?? 99));
+      if (field === 'code') return mult * String(a.code ?? '').localeCompare(String(b.code ?? ''));
+      if (field === 'title') return mult * String(a.title ?? '').localeCompare(String(b.title ?? ''));
+      if (field === 'dueDate') {
+        const da = a.dueDate ? new Date(a.dueDate).getTime() : Number.MAX_SAFE_INTEGER;
+        const db = b.dueDate ? new Date(b.dueDate).getTime() : Number.MAX_SAFE_INTEGER;
+        return mult * (da - db);
+      }
+      return 0;
+    });
+    return copy;
+  }, [rawTasks, sortBy]);
 
   // Live board updates via Socket.IO
   useEffect(() => {
@@ -264,19 +283,20 @@ export const ProjectWorkspacePage: React.FC = () => {
 
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative">
-            <Search className="absolute left-2.5 top-2 h-4 w-4 text-slate-400" />
+            <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" />
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search all tasks..."
-              className="rounded-lg border border-slate-200 py-1.5 pl-8 pr-3 text-sm"
+              className="h-9 w-48 rounded-lg border border-slate-200 bg-white pl-8 pr-3 text-xs font-medium text-slate-700 placeholder:text-slate-400 focus:border-[#1d153d] focus:outline-none"
             />
           </div>
 
           <select
             value={view}
             onChange={(e) => setView(e.target.value as any)}
-            className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
+            aria-label="Task scope"
+            className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700"
           >
             <option value="open">All Open</option>
             <option value="closed">All Closed</option>
@@ -285,19 +305,34 @@ export const ProjectWorkspacePage: React.FC = () => {
             <option value="my">My Tasks</option>
           </select>
 
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value)}
+            aria-label="Sort tasks"
+            className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700"
+          >
+            <option value="priority:asc">Sort: Priority (P0 → P10)</option>
+            <option value="priority:desc">Sort: Priority (P10 → P0)</option>
+            <option value="dueDate:asc">Sort: Due Date (Earliest)</option>
+            <option value="dueDate:desc">Sort: Due Date (Latest)</option>
+            <option value="code:asc">Sort: Code (A → Z)</option>
+            <option value="title:asc">Sort: Title (A → Z)</option>
+          </select>
+
           <button
+            type="button"
             onClick={() => setFilterOpen(true)}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-semibold ${
+            className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold ${
               activeFilterCount > 0
                 ? 'border-[#1d153d] bg-[#1d153d] text-white'
                 : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
             }`}
           >
-            <Filter className="h-4 w-4" />
+            <Filter className="h-3.5 w-3.5" />
             Filter{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
           </button>
 
-          <div className="flex flex-wrap rounded-lg border border-slate-200 p-0.5">
+          <div className="inline-flex h-9 flex-wrap items-center rounded-lg border border-slate-200 bg-white p-1">
             {(
               [
                 ['dashboard', 'Dashboard'],
@@ -311,9 +346,10 @@ export const ProjectWorkspacePage: React.FC = () => {
             ).map(([m, label]) => (
               <button
                 key={m}
+                type="button"
                 onClick={() => setMode(m)}
-                className={`rounded-md px-2.5 py-1 text-xs font-semibold ${
-                  mode === m ? 'bg-[#1d153d] text-white' : 'text-slate-600'
+                className={`inline-flex h-7 items-center rounded-md px-2.5 text-xs font-semibold transition ${
+                  mode === m ? 'bg-[#1d153d] text-white' : 'text-slate-600 hover:text-[#1d153d]'
                 }`}
               >
                 {label}
@@ -323,10 +359,11 @@ export const ProjectWorkspacePage: React.FC = () => {
 
           {canCreateTask && (
             <button
+              type="button"
               onClick={() => setShowCreate(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#1d153d] px-3.5 py-1.5 text-sm font-semibold text-white hover:bg-[#2b2057]"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1d153d] px-3.5 text-xs font-semibold text-white hover:bg-[#2b2057]"
             >
-              <Plus className="h-4 w-4 text-[#ffbf01]" />
+              <Plus className="h-3.5 w-3.5 text-[#ffbf01]" />
               New Task
             </button>
           )}

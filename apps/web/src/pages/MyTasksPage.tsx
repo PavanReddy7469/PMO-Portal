@@ -1,8 +1,17 @@
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  DndContext,
+  DragEndEvent,
+  PointerSensor,
+  useDraggable,
+  useDroppable,
+  useSensor,
+  useSensors,
+} from '@dnd-kit/core';
 import { ArrowDown, ArrowUp, ArrowUpDown, Filter, Search } from 'lucide-react';
-import { apiFetch } from '../lib/api';
+import { apiFetch, ApiError } from '../lib/api';
 import {
   countActiveFilters,
   EMPTY_TASK_FILTERS,
@@ -10,6 +19,15 @@ import {
   filtersToQueryString,
   TaskFilters,
 } from '../components/FilterDrawer';
+import { TaskDrawer } from '../components/TaskDrawer';
+import { useToast } from '../components/Toast';
+
+const COLUMNS = [
+  { status: 'OPEN', label: 'Open', accent: 'border-slate-300' },
+  { status: 'WORK_IN_PROGRESS', label: 'Work in Progress', accent: 'border-blue-400' },
+  { status: 'IN_REVIEW', label: 'In Review', accent: 'border-amber-400' },
+  { status: 'DONE', label: 'Done', accent: 'border-emerald-400' },
+] as const;
 
 const STATUS_PILL: Record<string, string> = {
   OPEN: 'bg-slate-100 text-slate-700',
@@ -28,6 +46,9 @@ const STATUS_ORDER: Record<string, number> = {
 type SortKey = 'code' | 'project' | 'title' | 'owner' | 'priority' | 'status' | 'dueDate';
 
 export const MyTasksPage: React.FC = () => {
+  const qc = useQueryClient();
+  const { notify } = useToast();
+  const [mode, setMode] = useState<'list' | 'board'>('list');
   const [filters, setFilters] = useState<TaskFilters>(EMPTY_TASK_FILTERS);
   const [filterOpen, setFilterOpen] = useState(false);
   const [search, setSearch] = useState('');
@@ -35,6 +56,11 @@ export const MyTasksPage: React.FC = () => {
   const [view, setView] = useState<'all' | 'open' | 'closed' | 'overdue' | 'my'>('all');
   const [sortBy, setSortBy] = useState<SortKey>('priority');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+  const [selectedTask, setSelectedTask] = useState<{ id: number; projectId: number } | null>(null);
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+  );
 
   const qs = filtersToQueryString(filters);
   const activeCount = countActiveFilters(filters);
@@ -59,6 +85,32 @@ export const MyTasksPage: React.FC = () => {
       return apiFetch<any[]>(`/tasks?${params.toString()}`);
     },
   });
+
+  const moveMutation = useMutation({
+    mutationFn: ({ taskId, status }: { taskId: number; status: string }) =>
+      apiFetch(`/tasks/${taskId}/status`, {
+        method: 'POST',
+        body: JSON.stringify({ status }),
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['all-tasks'] });
+      notify('Task status updated');
+    },
+    onError: (err) => {
+      notify(err instanceof ApiError ? err.message : 'Status update refused', 'error');
+    },
+  });
+
+  const handleDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over) return;
+    const taskId = Number(active.id);
+    const targetStatus = String(over.id);
+    const task = tasks.find((t) => t.id === taskId);
+    if (task && task.status !== targetStatus) {
+      moveMutation.mutate({ taskId, status: targetStatus });
+    }
+  };
 
   const sortedTasks = useMemo(() => {
     const copy = [...tasks];
@@ -114,15 +166,15 @@ export const MyTasksPage: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
-        <div className="flex flex-wrap items-center gap-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+        <div className="flex flex-wrap items-center gap-2">
           <div className="relative">
-            <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+            <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" />
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search tasks..."
-              className="w-48 rounded-lg border border-slate-200 py-1.5 pl-8 pr-3 text-xs focus:border-[#1d153d] focus:outline-none sm:w-56"
+              className="h-9 w-48 rounded-lg border border-slate-200 bg-white pl-8 pr-3 text-xs font-medium text-slate-700 placeholder:text-slate-400 focus:border-[#1d153d] focus:outline-none"
             />
           </div>
 
@@ -130,7 +182,7 @@ export const MyTasksPage: React.FC = () => {
             value={projectId}
             onChange={(e) => setProjectId(e.target.value)}
             aria-label="Filter by project"
-            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700"
+            className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700"
           >
             <option value="">All Projects</option>
             {projects.map((p) => (
@@ -144,7 +196,7 @@ export const MyTasksPage: React.FC = () => {
             value={view}
             onChange={(e) => setView(e.target.value as any)}
             aria-label="Task scope"
-            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700"
+            className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700"
           >
             <option value="all">All Tasks</option>
             <option value="open">All Open</option>
@@ -153,10 +205,30 @@ export const MyTasksPage: React.FC = () => {
             <option value="my">Assigned to Me</option>
           </select>
 
+          <select
+            value={`${sortBy}:${sortDir}`}
+            onChange={(e) => {
+              const [k, d] = e.target.value.split(':');
+              setSortBy(k as SortKey);
+              setSortDir(d as 'asc' | 'desc');
+            }}
+            aria-label="Sort tasks"
+            className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700"
+          >
+            <option value="priority:asc">Sort: Priority (P0 → P10)</option>
+            <option value="priority:desc">Sort: Priority (P10 → P0)</option>
+            <option value="dueDate:asc">Sort: Due Date (Earliest)</option>
+            <option value="dueDate:desc">Sort: Due Date (Latest)</option>
+            <option value="status:asc">Sort: Status</option>
+            <option value="project:asc">Sort: Project (A → Z)</option>
+            <option value="owner:asc">Sort: Owner (A → Z)</option>
+            <option value="code:asc">Sort: Code (A → Z)</option>
+          </select>
+
           <button
             type="button"
             onClick={() => setFilterOpen(true)}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold ${
+            className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold ${
               activeCount > 0
                 ? 'border-[#1d153d] bg-[#1d153d] text-white'
                 : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
@@ -167,31 +239,28 @@ export const MyTasksPage: React.FC = () => {
           </button>
         </div>
 
-        <div className="flex items-center gap-3 text-xs text-slate-500">
-          <span>
+        <div className="flex items-center gap-3">
+          <span className="text-xs text-slate-500">
             Showing <strong className="text-slate-800">{sortedTasks.length}</strong> task(s)
           </span>
-          <div className="flex items-center gap-1.5">
-            <span>Sort:</span>
-            <select
-              value={`${sortBy}:${sortDir}`}
-              onChange={(e) => {
-                const [k, d] = e.target.value.split(':');
-                setSortBy(k as SortKey);
-                setSortDir(d as 'asc' | 'desc');
-              }}
-              aria-label="Sort tasks"
-              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700"
-            >
-              <option value="priority:asc">Priority (P0 → P10)</option>
-              <option value="priority:desc">Priority (P10 → P0)</option>
-              <option value="dueDate:asc">Due Date (Earliest)</option>
-              <option value="dueDate:desc">Due Date (Latest)</option>
-              <option value="status:asc">Status</option>
-              <option value="project:asc">Project (A → Z)</option>
-              <option value="owner:asc">Owner (A → Z)</option>
-              <option value="code:asc">Code (A → Z)</option>
-            </select>
+          <div className="inline-flex h-9 items-center rounded-lg border border-slate-200 bg-white p-1">
+            {(
+              [
+                ['list', 'List'],
+                ['board', 'Board'],
+              ] as const
+            ).map(([m, label]) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => setMode(m)}
+                className={`inline-flex h-7 items-center rounded-md px-3 text-xs font-semibold transition ${
+                  mode === m ? 'bg-[#1d153d] text-white' : 'text-slate-600 hover:text-[#1d153d]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
           </div>
         </div>
       </div>
@@ -200,6 +269,21 @@ export const MyTasksPage: React.FC = () => {
         <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
           Loading tasks...
         </div>
+      ) : mode === 'board' ? (
+        <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
+            {COLUMNS.map((col) => (
+              <GlobalBoardColumn
+                key={col.status}
+                status={col.status}
+                label={col.label}
+                accent={col.accent}
+                tasks={sortedTasks.filter((t) => t.status === col.status)}
+                onSelectTask={(t) => setSelectedTask({ id: t.id, projectId: t.projectId })}
+              />
+            ))}
+          </div>
+        </DndContext>
       ) : (
         <div className="rounded-xl border border-slate-200 bg-white shadow-sm">
           {/* Mobile stacked cards */}
@@ -210,10 +294,11 @@ export const MyTasksPage: React.FC = () => {
               </div>
             ) : (
               sortedTasks.map((t) => (
-                <Link
+                <button
                   key={`mob-${t.id}`}
-                  to={`/projects/${t.projectId}?task=${t.id}`}
-                  className="block space-y-1.5 p-4 hover:bg-slate-50"
+                  type="button"
+                  onClick={() => setSelectedTask({ id: t.id, projectId: t.projectId })}
+                  className="block w-full space-y-1.5 p-4 text-left hover:bg-slate-50"
                 >
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-mono font-bold text-[#1d153d]">
@@ -237,7 +322,7 @@ export const MyTasksPage: React.FC = () => {
                     <span>{t.assignee?.displayName ?? 'Unassigned'}</span>
                     {t.dueDate && <span>Due {t.dueDate.slice(0, 10)}</span>}
                   </div>
-                </Link>
+                </button>
               ))
             )}
           </div>
@@ -280,16 +365,18 @@ export const MyTasksPage: React.FC = () => {
                   </tr>
                 ) : (
                   sortedTasks.map((t) => (
-                    <tr key={t.id} className="hover:bg-slate-50">
+                    <tr
+                      key={t.id}
+                      onClick={() => setSelectedTask({ id: t.id, projectId: t.projectId })}
+                      className="cursor-pointer hover:bg-slate-50"
+                    >
                       <td className="px-4 py-3 font-mono text-xs font-bold text-[#1d153d]">
-                        <Link
-                          to={`/projects/${t.projectId}?task=${t.id}`}
-                          className="hover:underline"
-                        >
-                          {t.code}
-                        </Link>
+                        {t.code}
                       </td>
-                      <td className="px-4 py-3 text-slate-600">
+                      <td
+                        className="px-4 py-3 text-slate-600"
+                        onClick={(e) => e.stopPropagation()}
+                      >
                         <Link
                           to={`/projects/${t.projectId}`}
                           className="hover:text-[#1d153d] hover:underline"
@@ -298,12 +385,7 @@ export const MyTasksPage: React.FC = () => {
                         </Link>
                       </td>
                       <td className="px-4 py-3 font-medium text-slate-900">
-                        <Link
-                          to={`/projects/${t.projectId}?task=${t.id}`}
-                          className="hover:underline"
-                        >
-                          {t.title}
-                        </Link>
+                        {t.title}
                       </td>
                       <td className="px-4 py-3 text-xs text-slate-600">
                         {t.assignee?.displayName ?? 'Unassigned'}
@@ -341,6 +423,91 @@ export const MyTasksPage: React.FC = () => {
         onApply={setFilters}
         onClose={() => setFilterOpen(false)}
       />
+
+      {selectedTask !== null && (
+        <TaskDrawer
+          taskId={selectedTask.id}
+          projectId={selectedTask.projectId}
+          onClose={() => {
+            setSelectedTask(null);
+            qc.invalidateQueries({ queryKey: ['all-tasks'] });
+          }}
+        />
+      )}
+    </div>
+  );
+};
+
+const GlobalBoardColumn: React.FC<{
+  status: string;
+  label: string;
+  accent: string;
+  tasks: any[];
+  onSelectTask: (t: any) => void;
+}> = ({ status, label, accent, tasks, onSelectTask }) => {
+  const { setNodeRef, isOver } = useDroppable({ id: status });
+
+  return (
+    <div
+      ref={setNodeRef}
+      className={`flex min-h-[420px] flex-col rounded-xl border-t-4 ${accent} bg-slate-100/80 p-3 transition ${
+        isOver ? 'ring-2 ring-[#ffbf01]' : ''
+      }`}
+    >
+      <div className="mb-3 flex items-center justify-between">
+        <span className="text-xs font-bold uppercase tracking-wider text-slate-700">
+          {label}
+        </span>
+        <span className="rounded-full bg-white px-2 py-0.5 text-xs font-semibold text-slate-600">
+          {tasks.length}
+        </span>
+      </div>
+
+      <div className="space-y-2.5">
+        {tasks.map((t) => (
+          <GlobalBoardCard key={t.id} task={t} onClick={() => onSelectTask(t)} />
+        ))}
+      </div>
+    </div>
+  );
+};
+
+const GlobalBoardCard: React.FC<{ task: any; onClick: () => void }> = ({
+  task,
+  onClick,
+}) => {
+  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
+    id: task.id,
+  });
+
+  const style = transform
+    ? { transform: `translate3d(${transform.x}px, ${transform.y}px, 0)` }
+    : undefined;
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      {...listeners}
+      {...attributes}
+      onClick={onClick}
+      className={`cursor-pointer rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm transition hover:border-[#1d153d]/40 ${
+        isDragging ? 'opacity-60 ring-2 ring-[#ffbf01]' : ''
+      }`}
+    >
+      <div className="flex items-center justify-between text-xs">
+        <span className="font-mono font-bold text-[#1d153d]">{task.code}</span>
+        <span className="rounded bg-slate-100 px-1.5 py-0.5 font-bold text-slate-700">
+          P{task.priority}
+        </span>
+      </div>
+      <div className="mt-1.5 text-sm font-semibold text-slate-900">{task.title}</div>
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-500">
+        <span className="rounded bg-indigo-50 px-1.5 py-0.5 font-semibold text-[#1d153d]">
+          {task.project?.name}
+        </span>
+        <span>{task.assignee?.displayName ?? 'Unassigned'}</span>
+      </div>
     </div>
   );
 };
