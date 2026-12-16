@@ -59,7 +59,6 @@ export const ProjectWorkspacePage: React.FC = () => {
     | 'settings'
   >('board');
   const [view, setView] = useState<'open' | 'closed' | 'all' | 'overdue' | 'my'>('all');
-  const [groupBy, setGroupBy] = useState<'none' | 'taskList' | 'status' | 'owner' | 'priority'>('taskList');
   const [search, setSearch] = useState('');
   const [filters, setFilters] = useState<TaskFilters>(EMPTY_TASK_FILTERS);
   const [filterOpen, setFilterOpen] = useState(false);
@@ -262,20 +261,6 @@ export const ProjectWorkspacePage: React.FC = () => {
             <option value="my">My Tasks</option>
           </select>
 
-          {mode === 'list' && (
-            <select
-              value={groupBy}
-              onChange={(e) => setGroupBy(e.target.value as any)}
-              className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
-            >
-              <option value="taskList">Group: Task List</option>
-              <option value="status">Group: Status</option>
-              <option value="owner">Group: Owner</option>
-              <option value="priority">Group: Priority</option>
-              <option value="none">Group: None</option>
-            </select>
-          )}
-
           <button
             onClick={() => setFilterOpen(true)}
             className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-semibold ${
@@ -294,7 +279,7 @@ export const ProjectWorkspacePage: React.FC = () => {
                 ['dashboard', 'Dashboard'],
                 ['board', 'Board'],
                 ['list', 'List'],
-                ['tree', 'Task Tree'],
+                ['tree', 'Task Lists'],
                 ['gantt', 'Gantt'],
                 ['reports', 'Reports'],
                 ['timesheets', 'Timesheets'],
@@ -347,11 +332,10 @@ export const ProjectWorkspacePage: React.FC = () => {
         </DndContext>
       )}
 
-      {/* List View (Grouped with Progress Bars & Coloured Status Pills) */}
+      {/* List View (Grouped by Task List with Progress Bars & Coloured Status Pills) */}
       {mode === 'list' && (
         <GroupedTaskList
           tasks={tasks}
-          groupBy={groupBy}
           members={membersData?.members ?? []}
           onSelectTask={openTask}
           onAddTaskInGroup={(taskListId) => {
@@ -641,6 +625,16 @@ const TaskCard: React.FC<{ task: any; onClick: () => void }> = ({
   );
 };
 
+const KPI_LABELS: Record<string, string> = {
+  open: 'Open',
+  closed: 'Closed',
+  overdue: 'Overdue',
+  dueSoon: 'Due Soon',
+  unassigned: 'Unassigned',
+  inProgress: 'In Progress',
+  inReview: 'In Review',
+};
+
 const ProjectDashboardTab: React.FC<{
   projectId: number;
   onSelectTask: (id: number) => void;
@@ -656,7 +650,9 @@ const ProjectDashboardTab: React.FC<{
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
         {Object.entries(data.kpis).map(([k, v]) => (
           <div key={k} className="rounded-xl border border-slate-200 bg-white p-4">
-            <div className="text-xs font-semibold uppercase text-slate-500">{k}</div>
+            <div className="text-xs font-semibold uppercase text-slate-500">
+              {KPI_LABELS[k] ?? k}
+            </div>
             <div className="mt-1 text-2xl font-extrabold text-[#1d153d]">{String(v)}</div>
           </div>
         ))}
@@ -840,18 +836,53 @@ const ProjectTreeTab: React.FC<{
         </div>
       ))}
 
-      <div className="space-y-1 border-l-2 border-slate-300 pl-4">
-        <div className="font-bold text-slate-600">Unassigned (BR-09)</div>
-        {data.unassignedTasks.map((t: any) => (
-          <button
-            key={t.id}
-            onClick={() => onSelectTask(t.id)}
-            className="block text-left text-xs text-slate-700 hover:underline"
-          >
-            {t.code} — {t.title}
-          </button>
-        ))}
-      </div>
+      {data.orphanLists && data.orphanLists.length > 0 && (
+        <div className="space-y-3">
+          <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+            Task Lists
+          </div>
+          {data.orphanLists.map((l: any) => (
+            <div key={l.id} className="space-y-1.5 rounded-lg border border-slate-200 p-3">
+              <div className="flex items-center justify-between text-sm font-semibold text-[#1d153d]">
+                <span>{l.title} ({l.tasks.length} tasks)</span>
+                <button
+                  onClick={async () => {
+                    await apiFetch(`/projects/${projectId}/task-lists/${l.id}`, { method: 'DELETE' });
+                    refreshTree();
+                  }}
+                  className="text-xs font-normal text-red-600 hover:underline"
+                >
+                  Delete List
+                </button>
+              </div>
+              {l.tasks.map((t: any) => (
+                <button
+                  key={t.id}
+                  onClick={() => onSelectTask(t.id)}
+                  className="block text-left text-xs text-slate-700 hover:text-[#1d153d] hover:underline"
+                >
+                  {t.code} — {t.title} ({t.subtasks.length} subtasks)
+                </button>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {data.unassignedTasks.length > 0 && (
+        <div className="space-y-1 border-l-2 border-slate-300 pl-4">
+          <div className="font-bold text-slate-600">Tasks without a Task List</div>
+          {data.unassignedTasks.map((t: any) => (
+            <button
+              key={t.id}
+              onClick={() => onSelectTask(t.id)}
+              className="block text-left text-xs text-slate-700 hover:underline"
+            >
+              {t.code} — {t.title}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 };
@@ -1134,14 +1165,18 @@ const ManagerTimesheetApprovals: React.FC<{ projectId: number }> = ({ projectId 
 
 const ProjectSettingsTab: React.FC<{ project: any }> = ({ project }) => {
   const qc = useQueryClient();
+  const { notify } = useToast();
+  const [name, setName] = useState(project.name || '');
   const [description, setDescription] = useState(project.description || '');
+  const [isActive, setIsActive] = useState(Boolean(project.isActive));
+  const [isPrivate, setIsPrivate] = useState(Boolean(project.isPrivate));
   const [startDate, setStartDate] = useState(project.startDate ? project.startDate.slice(0, 10) : '');
   const [endDate, setEndDate] = useState(project.endDate ? project.endDate.slice(0, 10) : '');
   const [autoReschedule, setAutoReschedule] = useState(Boolean(project.autoReschedule));
   const [autoRenumberPriority, setAutoRenumberPriority] = useState(Boolean(project.autoRenumberPriority));
   const [overdueFlagDays, setOverdueFlagDays] = useState(project.overdueFlagDays ? String(project.overdueFlagDays) : '');
   const [overdueFlagColor, setOverdueFlagColor] = useState(project.overdueFlagColor || '#ef4444');
-  const [msg, setMsg] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   return (
     <form
@@ -1151,7 +1186,10 @@ const ProjectSettingsTab: React.FC<{ project: any }> = ({ project }) => {
           await apiFetch(`/projects/${project.id}`, {
             method: 'PATCH',
             body: JSON.stringify({
+              name: name.trim(),
               description: description || null,
+              isActive,
+              isPrivate,
               startDate: startDate || null,
               endDate: endDate || null,
               autoReschedule,
@@ -1160,63 +1198,174 @@ const ProjectSettingsTab: React.FC<{ project: any }> = ({ project }) => {
               overdueFlagColor: overdueFlagDays ? overdueFlagColor : null,
             }),
           });
-          setMsg('Project settings saved.');
+          setMsg({ type: 'ok', text: 'Project settings saved.' });
+          notify('Project settings saved');
           qc.invalidateQueries({ queryKey: ['project', project.id] });
+          qc.invalidateQueries({ queryKey: ['projects'] });
         } catch (err) {
-          setMsg(err instanceof ApiError ? err.message : 'Save failed');
+          const text = err instanceof ApiError ? err.message : 'Save failed';
+          setMsg({ type: 'err', text });
+          notify(text, 'error');
         }
       }}
-      className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 text-sm"
+      className="space-y-5 rounded-xl border border-slate-200 bg-white p-6 text-sm shadow-sm"
     >
-      <h3 className="text-sm font-bold uppercase text-[#1d153d]">Project Settings</h3>
-      {msg && <div className="rounded bg-slate-100 px-3 py-2 text-xs font-medium">{msg}</div>}
-
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
         <div>
-          <label className="mb-1 block text-xs font-semibold text-slate-600">Start Date (BR-05)</label>
-          <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-1.5" />
+          <h3 className="text-sm font-bold uppercase tracking-wider text-[#1d153d]">
+            Project Settings
+          </h3>
+          <p className="text-xs text-slate-500">
+            Manage project details, visibility, schedule dates, and automation rules.
+          </p>
+        </div>
+        <div className="flex items-center gap-2 text-xs">
+          <span className="rounded bg-indigo-50 px-2.5 py-1 font-bold text-[#1d153d]">
+            Code: {project.code}
+          </span>
+          <span className="rounded bg-slate-100 px-2.5 py-1 font-semibold text-slate-700">
+            Type: {project.projectType}
+          </span>
+        </div>
+      </div>
+
+      {msg && (
+        <div
+          className={`rounded-lg px-3.5 py-2 text-xs font-medium ${
+            msg.type === 'err'
+              ? 'border border-red-200 bg-red-50 text-red-700'
+              : 'border border-emerald-200 bg-emerald-50 text-emerald-800'
+          }`}
+        >
+          {msg.text}
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div className="sm:col-span-2">
+          <label className="mb-1 block text-xs font-semibold text-slate-600">
+            Project Name *
+          </label>
+          <input
+            required
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+          />
         </div>
         <div>
-          <label className="mb-1 block text-xs font-semibold text-slate-600">End Date (BR-05)</label>
-          <input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-1.5" />
+          <label className="mb-1 block text-xs font-semibold text-slate-600">
+            Project Status
+          </label>
+          <select
+            value={isActive ? 'active' : 'archived'}
+            onChange={(e) => setIsActive(e.target.value === 'active')}
+            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+          >
+            <option value="active">Active</option>
+            <option value="archived">Archived</option>
+          </select>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div>
+          <label className="mb-1 block text-xs font-semibold text-slate-600">
+            Start Date (BR-05)
+          </label>
+          <input
+            type="date"
+            value={startDate}
+            onChange={(e) => setStartDate(e.target.value)}
+            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+          />
+        </div>
+        <div>
+          <label className="mb-1 block text-xs font-semibold text-slate-600">
+            End Date (BR-05)
+          </label>
+          <input
+            type="date"
+            value={endDate}
+            onChange={(e) => setEndDate(e.target.value)}
+            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+          />
+        </div>
+        <div>
+          <label className="mb-1 block text-xs font-semibold text-slate-600">
+            Visibility
+          </label>
+          <select
+            value={isPrivate ? 'private' : 'shared'}
+            onChange={(e) => setIsPrivate(e.target.value === 'private')}
+            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+          >
+            <option value="shared">Shared (Team Members)</option>
+            <option value="private">Private</option>
+          </select>
         </div>
       </div>
 
       <div>
-        <label className="mb-1 block text-xs font-semibold text-slate-600">Description</label>
-        <textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-1.5" />
+        <label className="mb-1 block text-xs font-semibold text-slate-600">
+          Description
+        </label>
+        <textarea
+          rows={3}
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+        />
       </div>
 
-      <div className="space-y-2">
-        <label className="flex items-center gap-2 text-xs font-medium">
-          <input type="checkbox" checked={autoReschedule} onChange={(e) => setAutoReschedule(e.target.checked)} />
+      <div className="space-y-2.5 rounded-xl bg-slate-50 p-4">
+        <div className="text-xs font-bold uppercase tracking-wider text-slate-600">
+          Workflow & Automation Rules
+        </div>
+        <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
+          <input
+            type="checkbox"
+            checked={autoReschedule}
+            onChange={(e) => setAutoReschedule(e.target.checked)}
+          />
           Enable Automatic Dependency Rescheduling (BR-29)
         </label>
-        <label className="flex items-center gap-2 text-xs font-medium">
-          <input type="checkbox" checked={autoRenumberPriority} onChange={(e) => setAutoRenumberPriority(e.target.checked)} />
+        <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
+          <input
+            type="checkbox"
+            checked={autoRenumberPriority}
+            onChange={(e) => setAutoRenumberPriority(e.target.checked)}
+          />
           Keep Priority Queue Gap-Free on Changes (BR-14)
         </label>
+
+        <div className="flex flex-wrap items-center gap-4 pt-1">
+          <label className="text-xs font-semibold text-slate-600">
+            Flag Overdue After (Days, BR-15):
+            <input
+              type="number"
+              min={1}
+              value={overdueFlagDays}
+              onChange={(e) => setOverdueFlagDays(e.target.value)}
+              className="ml-2 w-20 rounded border border-slate-300 bg-white px-2 py-1"
+              placeholder="Off"
+            />
+          </label>
+          <label className="flex items-center gap-2 text-xs font-semibold text-slate-600">
+            Flag Colour:
+            <input
+              type="color"
+              value={overdueFlagColor}
+              onChange={(e) => setOverdueFlagColor(e.target.value)}
+            />
+          </label>
+        </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-3">
-        <label className="text-xs font-semibold text-slate-600">
-          Flag Overdue After (Days, BR-15):
-          <input
-            type="number"
-            min={1}
-            value={overdueFlagDays}
-            onChange={(e) => setOverdueFlagDays(e.target.value)}
-            className="ml-2 w-20 rounded border border-slate-300 px-2 py-1"
-            placeholder="Off"
-          />
-        </label>
-        <label className="flex items-center gap-2 text-xs font-semibold text-slate-600">
-          Flag Colour:
-          <input type="color" value={overdueFlagColor} onChange={(e) => setOverdueFlagColor(e.target.value)} />
-        </label>
-      </div>
-
-      <button type="submit" className="rounded-lg bg-[#1d153d] px-4 py-2 text-xs font-semibold text-white">
+      <button
+        type="submit"
+        className="rounded-lg bg-[#1d153d] px-5 py-2 text-xs font-semibold text-white hover:bg-[#2b2057]"
+      >
         Save Project Settings
       </button>
     </form>
@@ -1283,7 +1432,6 @@ const DraggableTaskRow: React.FC<{
 
 const GroupedTaskList: React.FC<{
   tasks: any[];
-  groupBy: 'none' | 'taskList' | 'status' | 'owner' | 'priority';
   members: any[];
   onSelectTask: (id: number) => void;
   onAddTaskInGroup: (taskListId: number | null) => void;
@@ -1291,7 +1439,6 @@ const GroupedTaskList: React.FC<{
   onUpdateTask: (taskId: number, patch: Record<string, unknown>) => void;
 }> = ({
   tasks,
-  groupBy,
   members,
   onSelectTask,
   onAddTaskInGroup,
@@ -1304,27 +1451,16 @@ const GroupedTaskList: React.FC<{
   );
   const groups = new Map<string, { taskListId: number | null; items: any[] }>();
 
-  if (groupBy === 'none') {
-    groups.set('All Tasks', { taskListId: null, items: tasks });
-  } else {
-    for (const t of tasks) {
-      let key = 'Unassigned';
-      let tlId: number | null = null;
-      if (groupBy === 'taskList') {
-        key = t.taskList?.title ?? 'Unassigned';
-        tlId = t.taskListId ?? null;
-      } else if (groupBy === 'status') {
-        key = t.status.replace(/_/g, ' ');
-      } else if (groupBy === 'owner') {
-        key = t.assignee?.displayName ?? 'Unassigned';
-      } else if (groupBy === 'priority') {
-        key = `P${t.priority}`;
-      }
-
-      const entry = groups.get(key) ?? { taskListId: tlId, items: [] };
-      entry.items.push(t);
-      groups.set(key, entry);
-    }
+  const hasAnyTaskLists = tasks.some((t) => Boolean(t.taskListId));
+  for (const t of tasks) {
+    const key = t.taskList?.title ?? 'General (No Task List)';
+    const tlId = t.taskListId ?? null;
+    const entry: { taskListId: number | null; items: any[] } = groups.get(key) ?? {
+      taskListId: tlId,
+      items: [],
+    };
+    entry.items.push(t);
+    groups.set(key, entry);
   }
 
   if (tasks.length === 0) {
@@ -1336,7 +1472,6 @@ const GroupedTaskList: React.FC<{
   }
 
   const handleListDragEnd = (event: DragEndEvent) => {
-    if (groupBy !== 'taskList') return;
     const { active, over } = event;
     if (!over) return;
     const taskId = Number(String(active.id).replace('list-task-', ''));
@@ -1362,9 +1497,9 @@ const GroupedTaskList: React.FC<{
             <DroppableListGroup
               key={groupName}
               droppableId={droppableId}
-              enabled={groupBy === 'taskList'}
+              enabled={hasAnyTaskLists}
             >
-              {groupBy !== 'none' && (
+              {hasAnyTaskLists && (
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/90 px-4 py-2.5">
                   <div className="flex items-center gap-3">
                     <span className="text-sm font-bold text-[#1d153d]">
@@ -1407,7 +1542,7 @@ const GroupedTaskList: React.FC<{
                         <React.Fragment key={t.id}>
                           <DraggableTaskRow
                             taskId={t.id}
-                            enabled={groupBy === 'taskList'}
+                            enabled={true}
                             onClick={() => onSelectTask(t.id)}
                           >
                             <td className="px-4 py-2.5 font-mono text-xs font-bold text-[#1d153d]">
@@ -1576,18 +1711,16 @@ const GroupedTaskList: React.FC<{
                 ))}
               </div>
 
-              {groupBy === 'taskList' && (
-                <div className="border-t border-slate-100 bg-slate-50/50 px-4 py-2">
-                  <button
-                    type="button"
-                    onClick={() => onAddTaskInGroup(taskListId)}
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-[#1d153d]"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    Add Task
-                  </button>
-                </div>
-              )}
+              <div className="border-t border-slate-100 bg-slate-50/50 px-4 py-2">
+                <button
+                  type="button"
+                  onClick={() => onAddTaskInGroup(taskListId)}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-[#1d153d]"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Add Task
+                </button>
+              </div>
             </DroppableListGroup>
           );
         })}
