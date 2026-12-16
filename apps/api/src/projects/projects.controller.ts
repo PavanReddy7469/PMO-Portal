@@ -53,6 +53,10 @@ class CreateProjectDto {
   @IsOptional()
   @IsString()
   endDate?: string | null;
+
+  @IsOptional()
+  @IsString()
+  templateKey?: string;
 }
 
 class UpdateProjectDto {

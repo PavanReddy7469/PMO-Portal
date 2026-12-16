@@ -82,6 +82,26 @@ export const FilterDrawer: React.FC<FilterDrawerProps> = ({
   const [draft, setDraft] = useState<TaskFilters>(initialFilters);
   const [fieldSearch, setFieldSearch] = useState('');
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [presetName, setPresetName] = useState('');
+  const [savedPresets, setSavedPresets] = useState<
+    Array<{ name: string; filters: TaskFilters }>
+  >(() => {
+    try {
+      const raw = localStorage.getItem('superbee_filter_presets');
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const persistPresets = (next: Array<{ name: string; filters: TaskFilters }>) => {
+    setSavedPresets(next);
+    try {
+      localStorage.setItem('superbee_filter_presets', JSON.stringify(next));
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -128,8 +148,8 @@ export const FilterDrawer: React.FC<FilterDrawerProps> = ({
           </button>
         </div>
 
-        {/* Filter Search */}
-        <div className="border-b border-slate-200 px-4 py-3">
+        {/* Filter Search & Presets */}
+        <div className="space-y-2.5 border-b border-slate-200 px-4 py-3">
           <div className="relative">
             <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
             <input
@@ -139,6 +159,88 @@ export const FilterDrawer: React.FC<FilterDrawerProps> = ({
               className="w-full rounded-lg border border-slate-200 py-1.5 pl-9 pr-3 text-sm focus:border-[#1d153d] focus:outline-none"
             />
           </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                const next = { ...EMPTY_TASK_FILTERS, priorities: [0, 1, 2] };
+                setDraft(next);
+                onApply(next);
+                onClose();
+              }}
+              className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700 hover:border-[#1d153d] hover:text-[#1d153d]"
+            >
+              High Priority (P0-P2)
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const next = {
+                  ...EMPTY_TASK_FILTERS,
+                  statuses: ['WORK_IN_PROGRESS', 'IN_REVIEW'],
+                };
+                setDraft(next);
+                onApply(next);
+                onClose();
+              }}
+              className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700 hover:border-[#1d153d] hover:text-[#1d153d]"
+            >
+              In Progress &amp; Review
+            </button>
+            {savedPresets.map((p) => (
+              <span
+                key={p.name}
+                className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#1d153d]"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraft(p.filters);
+                    onApply(p.filters);
+                    onClose();
+                  }}
+                  className="hover:underline"
+                >
+                  {p.name}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    persistPresets(savedPresets.filter((x) => x.name !== p.name))
+                  }
+                  aria-label={`Delete preset ${p.name}`}
+                  className="text-slate-400 hover:text-red-600"
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+          {countActiveFilters(draft) > 0 && (
+            <div className="flex gap-1.5">
+              <input
+                value={presetName}
+                onChange={(e) => setPresetName(e.target.value)}
+                placeholder="Save current filter as..."
+                className="flex-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs focus:border-[#1d153d] focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const trimmed = presetName.trim();
+                  if (!trimmed) return;
+                  persistPresets([
+                    ...savedPresets.filter((x) => x.name !== trimmed),
+                    { name: trimmed, filters: draft },
+                  ]);
+                  setPresetName('');
+                }}
+                className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-[#1d153d] hover:bg-slate-200"
+              >
+                Save
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Accordion Sections */}

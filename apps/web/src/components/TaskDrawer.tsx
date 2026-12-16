@@ -810,27 +810,63 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({
                 ))}
               </div>
 
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (commentText.trim()) addCommentMutation.mutate();
-                }}
-                className="flex gap-2"
-              >
-                <input
-                  value={commentText}
-                  onChange={(e) => setCommentText(e.target.value)}
-                  placeholder="Write a comment..."
-                  className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-                <button
-                  type="submit"
-                  className="inline-flex items-center gap-1 rounded-lg bg-[#1d153d] px-3.5 py-2 text-xs font-semibold text-white"
+              <div className="relative">
+                {(() => {
+                  const match = commentText.match(/(?:^|\s)@([a-zA-Z0-9._-]*)$/);
+                  if (!match) return null;
+                  const q = match[1].toLowerCase();
+                  const suggestions = (membersData?.members ?? []).filter(
+                    (m: any) =>
+                      !q ||
+                      m.displayName.toLowerCase().includes(q) ||
+                      (m.name && m.name.toLowerCase().includes(q)),
+                  );
+                  if (suggestions.length === 0) return null;
+                  return (
+                    <div className="absolute bottom-full left-0 z-20 mb-1 max-h-40 w-64 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1 shadow-lg">
+                      {suggestions.slice(0, 6).map((m: any) => {
+                        const firstName = (m.name || m.displayName).split(' ')[0];
+                        return (
+                          <button
+                            key={m.userId}
+                            type="button"
+                            onClick={() => {
+                              setCommentText((prev) =>
+                                prev.replace(/@([a-zA-Z0-9._-]*)$/, `@${firstName} `),
+                              );
+                            }}
+                            className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs text-slate-800 hover:bg-slate-100"
+                          >
+                            <span className="font-semibold">{m.displayName}</span>
+                            <span className="text-[10px] text-slate-400">@{firstName}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (commentText.trim()) addCommentMutation.mutate();
+                  }}
+                  className="flex gap-2"
                 >
-                  <Send className="h-3.5 w-3.5" />
-                  Post
-                </button>
-              </form>
+                  <input
+                    value={commentText}
+                    onChange={(e) => setCommentText(e.target.value)}
+                    placeholder="Write a comment... (type @ to mention a teammate)"
+                    className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                  <button
+                    type="submit"
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#1d153d] px-3.5 py-2 text-xs font-semibold text-white"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    Post
+                  </button>
+                </form>
+              </div>
             </div>
           )}
 

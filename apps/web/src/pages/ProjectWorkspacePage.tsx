@@ -353,6 +353,7 @@ export const ProjectWorkspacePage: React.FC = () => {
         <GroupedTaskList
           tasks={tasks}
           members={membersData?.members ?? []}
+          taskLists={hierarchyData?.taskLists ?? []}
           groupByTaskList={filters.taskListIds.length > 0}
           onSelectTask={openTask}
           onAddTaskInGroup={(taskListId) => {
@@ -768,13 +769,51 @@ const ProjectReportsTab: React.FC<{
     return 'bg-amber-100 text-amber-800';
   };
 
+  const exportExecutiveReport = () => {
+    const lines = [
+      `# Weekly Executive Report`,
+      `Generated: ${new Date().toISOString().slice(0, 10)}`,
+      ``,
+      `## Completion Reports (${data.reports.length})`,
+      ...(data.reports.length === 0
+        ? ['- No completion reports submitted yet.']
+        : data.reports.map(
+            (r: any) =>
+              `- **${r.task.code}** ${r.title} — *${r.status}* (by ${r.submitter?.name ?? 'Unknown'})`,
+          )),
+      ``,
+      `## Awaiting Approved Report (${data.awaitingTasks?.length ?? 0})`,
+      ...((data.awaitingTasks ?? []).length === 0
+        ? ['- All active tasks have approved reports.']
+        : (data.awaitingTasks ?? []).map(
+            (t: any) =>
+              `- **${t.code}** ${t.title} (${t.status}) — ${t.assignee?.name ?? 'Unassigned'}`,
+          )),
+    ];
+    const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `executive-report-project-${projectId}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+    notify('Executive report downloaded');
+  };
+
   return (
     <div className="space-y-6">
       <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-bold text-[#1d153d]">
             Completion Reports ({data.reports.length})
           </h3>
+          <button
+            type="button"
+            onClick={exportExecutiveReport}
+            className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-[#1d153d] hover:bg-slate-50"
+          >
+            Export Executive Report (.md)
+          </button>
         </div>
         {data.reports.length === 0 ? (
           <div className="rounded-lg border border-dashed border-slate-200 p-6 text-center text-xs text-slate-500">
@@ -1558,6 +1597,7 @@ const DraggableTaskRow: React.FC<{
 const GroupedTaskList: React.FC<{
   tasks: any[];
   members: any[];
+  taskLists?: any[];
   groupByTaskList: boolean;
   onSelectTask: (id: number) => void;
   onAddTaskInGroup: (taskListId: number | null) => void;
@@ -1566,6 +1606,7 @@ const GroupedTaskList: React.FC<{
 }> = ({
   tasks,
   members,
+  taskLists = [],
   groupByTaskList,
   onSelectTask,
   onAddTaskInGroup,
@@ -1573,6 +1614,7 @@ const GroupedTaskList: React.FC<{
   onUpdateTask,
 }) => {
   const [expandedTasks, setExpandedTasks] = useState<Record<number, boolean>>({});
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const listSensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
   );
@@ -1615,9 +1657,108 @@ const GroupedTaskList: React.FC<{
     }
   };
 
+  const toggleSelect = (id: number) =>
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    );
+
+  const runBulkUpdate = async (patch: Record<string, unknown>) => {
+    await Promise.all(selectedIds.map((id) => onUpdateTask(id, patch)));
+    setSelectedIds([]);
+  };
+
+  const runBulkStatus = async (status: string) => {
+    await Promise.all(selectedIds.map((id) => onMoveStatus(id, status)));
+    setSelectedIds([]);
+  };
+
   return (
     <DndContext sensors={listSensors} onDragEnd={handleListDragEnd}>
       <div className="space-y-4">
+        {selectedIds.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#1d153d]/20 bg-[#1d153d] px-4 py-2.5 text-xs text-white shadow-md">
+            <span className="font-bold text-[#ffbf01]">
+              {selectedIds.length} task{selectedIds.length > 1 ? 's' : ''} selected
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                defaultValue=""
+                onChange={(e) => {
+                  if (!e.target.value) return;
+                  runBulkUpdate({
+                    assigneeId: e.target.value === 'unassigned' ? null : Number(e.target.value),
+                  });
+                }}
+                className="rounded-lg bg-white/10 px-2.5 py-1 text-xs font-medium text-white [&>option]:text-slate-900"
+              >
+                <option value="">Assign Owner...</option>
+                <option value="unassigned">Unassigned</option>
+                {members.map((m: any) => (
+                  <option key={m.userId} value={m.userId}>
+                    {m.displayName}
+                  </option>
+                ))}
+              </select>
+              <select
+                defaultValue=""
+                onChange={(e) => {
+                  if (!e.target.value) return;
+                  runBulkStatus(e.target.value);
+                }}
+                className="rounded-lg bg-white/10 px-2.5 py-1 text-xs font-medium text-white [&>option]:text-slate-900"
+              >
+                <option value="">Move Status...</option>
+                {COLUMNS.map((c) => (
+                  <option key={c.status} value={c.status}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+              <select
+                defaultValue=""
+                onChange={(e) => {
+                  if (!e.target.value) return;
+                  runBulkUpdate({ priority: Number(e.target.value) });
+                }}
+                className="rounded-lg bg-white/10 px-2.5 py-1 text-xs font-medium text-white [&>option]:text-slate-900"
+              >
+                <option value="">Set Priority...</option>
+                {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((p) => (
+                  <option key={p} value={p}>
+                    P{p}
+                  </option>
+                ))}
+              </select>
+              {taskLists.length > 0 && (
+                <select
+                  defaultValue=""
+                  onChange={(e) => {
+                    if (!e.target.value) return;
+                    runBulkUpdate({
+                      taskListId: e.target.value === 'none' ? null : Number(e.target.value),
+                    });
+                  }}
+                  className="rounded-lg bg-white/10 px-2.5 py-1 text-xs font-medium text-white [&>option]:text-slate-900"
+                >
+                  <option value="">Move to Task List...</option>
+                  <option value="none">No Task List</option>
+                  {taskLists.map((tl: any) => (
+                    <option key={tl.id} value={tl.id}>
+                      {tl.title}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <button
+                type="button"
+                onClick={() => setSelectedIds([])}
+                className="rounded-lg border border-white/20 px-2.5 py-1 font-semibold hover:bg-white/10"
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+        )}
         {Array.from(groups.entries()).map(([groupName, { taskListId, items }]) => {
           const doneCount = items.filter((i) => i.status === 'DONE').length;
           const pct = Math.round((doneCount / items.length) * 100);
@@ -1656,6 +1797,23 @@ const GroupedTaskList: React.FC<{
                 <table className="min-w-full divide-y divide-slate-200 text-sm">
                   <thead className="bg-white text-left text-xs font-semibold uppercase text-slate-400">
                     <tr>
+                      <th className="w-8 px-3 py-2.5">
+                        <input
+                          type="checkbox"
+                          aria-label="Select all tasks in list"
+                          checked={items.length > 0 && items.every((i) => selectedIds.includes(i.id))}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedIds((prev) =>
+                                Array.from(new Set([...prev, ...items.map((i) => i.id)])),
+                              );
+                            } else {
+                              const itemSet = new Set(items.map((i) => i.id));
+                              setSelectedIds((prev) => prev.filter((id) => !itemSet.has(id)));
+                            }
+                          }}
+                        />
+                      </th>
                       <th className="px-4 py-2.5">Code</th>
                       <th className="px-4 py-2.5">Task Name</th>
                       <th className="px-4 py-2.5">Owner</th>
@@ -1675,6 +1833,17 @@ const GroupedTaskList: React.FC<{
                             enabled={true}
                             onClick={() => onSelectTask(t.id)}
                           >
+                            <td
+                              className="px-3 py-2.5"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <input
+                                type="checkbox"
+                                aria-label={`Select ${t.code}`}
+                                checked={selectedIds.includes(t.id)}
+                                onChange={() => toggleSelect(t.id)}
+                              />
+                            </td>
                             <td className="px-4 py-2.5 font-mono text-xs font-bold text-[#1d153d]">
                               <div className="flex items-center gap-1.5">
                                 {subCount > 0 && (

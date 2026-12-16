@@ -256,4 +256,28 @@ export class AuthService {
     });
     return { ok: true };
   }
+
+  async getPreferences(userId: number) {
+    return this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { notificationPreference: true },
+    });
+  }
+
+  async updatePreferences(
+    userId: number,
+    input: {
+      notificationPreference?: 'EMAIL' | 'WEB' | 'DIGEST';
+    },
+  ) {
+    return this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        ...(input.notificationPreference !== undefined
+          ? { notificationPreference: input.notificationPreference }
+          : {}),
+      },
+      select: { notificationPreference: true },
+    });
+  }
 }

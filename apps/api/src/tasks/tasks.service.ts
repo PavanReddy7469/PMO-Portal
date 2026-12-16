@@ -1025,7 +1025,38 @@ export class TasksService {
       },
     });
 
-    if (task.assigneeId && task.assigneeId !== user.id) {
+    const notifiedIds = new Set<number>();
+    const lowerContent = content.toLowerCase();
+    if (lowerContent.includes('@')) {
+      const members =
+        (await this.prisma.projectMember?.findMany?.({
+          where: { projectId: task.projectId },
+          include: {
+            user: { select: { id: true, name: true, username: true } },
+          },
+        })) ?? [];
+      for (const m of members) {
+        if (m.user.id === user.id) continue;
+        const uname = m.user.username.toLowerCase();
+        const firstName = m.user.name.split(' ')[0].toLowerCase();
+        const fullName = m.user.name.toLowerCase();
+        if (
+          lowerContent.includes(`@${uname}`) ||
+          lowerContent.includes(`@${fullName}`) ||
+          (firstName.length >= 2 && lowerContent.includes(`@${firstName}`))
+        ) {
+          notifiedIds.add(m.user.id);
+          await this.notificationsService?.createInAppNotification?.(
+            m.user.id,
+            `Mentioned in ${task.code}`,
+            `${user.name} mentioned you: ${content.trim().slice(0, 100)}`,
+            `/projects/${task.projectId}?task=${taskId}`,
+          );
+        }
+      }
+    }
+
+    if (task.assigneeId && task.assigneeId !== user.id && !notifiedIds.has(task.assigneeId)) {
       await this.notificationsService?.createInAppNotification?.(
         task.assigneeId,
         `New comment on ${task.code}`,

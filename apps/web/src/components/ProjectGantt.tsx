@@ -63,8 +63,34 @@ export const ProjectGantt: React.FC<{
   const [scale, setScale] = useState<GanttScale>('Quarters');
   const [zoomFactor, setZoomFactor] = useState(1);
   const [fitWidthPx, setFitWidthPx] = useState<number | null>(null);
+  const [showCriticalPath, setShowCriticalPath] = useState(false);
   const [drag, setDrag] = useState<DragState | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+
+  const criticalTaskIds = useMemo(() => {
+    const ids = new Set<number>();
+    if (!showCriticalPath || tasks.length === 0) return ids;
+    const byId = new Map<number, any>(tasks.map((t) => [t.id, t]));
+    let latestTask: any = null;
+    let latestEnd = -Infinity;
+    for (const t of tasks) {
+      const end = toUtcMs(t.dueDate) ?? toUtcMs(t.startDate);
+      if (end !== null && end > latestEnd) {
+        latestEnd = end;
+        latestTask = t;
+      }
+    }
+    const walk = (task: any) => {
+      if (!task || ids.has(task.id)) return;
+      ids.add(task.id);
+      for (const dep of task.dependencies ?? []) {
+        const pred = byId.get(dep.dependsOnTaskId);
+        if (pred) walk(pred);
+      }
+    };
+    if (latestTask) walk(latestTask);
+    return ids;
+  }, [showCriticalPath, tasks]);
 
   const todayMs = useMemo(() => {
     const now = new Date();
@@ -379,6 +405,17 @@ export const ProjectGantt: React.FC<{
 
           <button
             type="button"
+            onClick={() => setShowCriticalPath((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1 text-xs font-semibold ${
+              showCriticalPath
+                ? 'border-rose-500 bg-rose-50 text-rose-700'
+                : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            Critical Path
+          </button>
+          <button
+            type="button"
             onClick={() => {
               if (scrollContainerRef.current) {
                 setFitWidthPx(scrollContainerRef.current.clientWidth - 4);
@@ -550,13 +587,17 @@ export const ProjectGantt: React.FC<{
                         ? to.right
                         : to.left;
                     const midX = (x1 + x2) / 2;
+                    const isCriticalEdge =
+                      showCriticalPath &&
+                      criticalTaskIds.has(dep.dependsOnTaskId) &&
+                      criticalTaskIds.has(t.id);
                     return (
                       <path
                         key={dep.id}
                         d={`M ${x1} ${from.centerY} L ${midX} ${from.centerY} L ${midX} ${to.centerY} L ${x2} ${to.centerY}`}
                         fill="none"
-                        stroke="#64748b"
-                        strokeWidth="1.25"
+                        stroke={isCriticalEdge ? '#e11d48' : '#64748b'}
+                        strokeWidth={isCriticalEdge ? '2' : '1.25'}
                         markerEnd="url(#gantt-arrow)"
                       />
                     );
@@ -578,8 +619,10 @@ export const ProjectGantt: React.FC<{
                       ? Math.round((doneSubs / subtasks.length) * 100)
                       : 0;
 
-                const barColor =
-                  t.status === 'DONE'
+                const isCritical = criticalTaskIds.has(t.id);
+                const barColor = isCritical
+                  ? 'bg-rose-50 border-rose-500 text-rose-900 ring-1 ring-rose-300'
+                  : t.status === 'DONE'
                     ? 'bg-emerald-100 border-emerald-400 text-emerald-900'
                     : t.status === 'WORK_IN_PROGRESS'
                       ? 'bg-blue-100 border-blue-400 text-blue-900'

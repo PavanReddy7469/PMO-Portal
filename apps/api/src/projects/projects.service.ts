@@ -28,6 +28,7 @@ export interface CreateProjectInput {
   isPrivate?: boolean;
   startDate?: string | null;
   endDate?: string | null;
+  templateKey?: string;
 }
 
 export interface UpdateProjectInput {
@@ -220,8 +221,39 @@ export class ProjectsService {
       action: 'PROJECT_CREATED',
       entityType: 'Project',
       entityId: project.id,
-      metadata: { code: project.code, projectType: project.projectType },
+      metadata: { code: project.code, projectType: project.projectType, templateKey: input.templateKey },
     });
+
+    if (input.templateKey) {
+      const templates: Record<string, Array<{ milestone: string; lists: string[] }>> = {
+        UAV_FLIGHT: [
+          { milestone: 'M1: Airframe & Propulsion Readiness', lists: ['Airframe Assembly', 'Propulsion & Battery Bench'] },
+          { milestone: 'M2: Flight Test & Telemetry Sign-off', lists: ['Ground Control & Telemetry', 'Flight Readiness & Trials'] },
+        ],
+        FIRMWARE_RELEASE: [
+          { milestone: 'M1: Architecture & Core Drivers', lists: ['Core Firmware', 'Sensor Integration'] },
+          { milestone: 'M2: HIL Testing & Release Gate', lists: ['HIL & QA Verification', 'Release Documentation'] },
+        ],
+        HARDWARE_SPRINT: [
+          { milestone: 'M1: CAD & BOM Freeze', lists: ['Mechanical CAD', 'Procurement & BOM'] },
+          { milestone: 'M2: Prototype Fabrication & QC', lists: ['Assembly & Wiring', 'QA & Sign-off'] },
+        ],
+      };
+      const blueprint = templates[input.templateKey];
+      if (blueprint && this.prisma.milestone?.create && this.prisma.taskList?.create) {
+        for (let i = 0; i < blueprint.length; i++) {
+          const item = blueprint[i];
+          const ms = await this.prisma.milestone.create({
+            data: { projectId: project.id, title: item.milestone, position: i },
+          });
+          for (let j = 0; j < item.lists.length; j++) {
+            await this.prisma.taskList.create({
+              data: { projectId: project.id, milestoneId: ms.id, title: item.lists[j], position: j },
+            });
+          }
+        }
+      }
+    }
 
     return project;
   }

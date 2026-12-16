@@ -61,6 +61,7 @@ export const ProjectsPage: React.FC<{ user: AuthUser }> = ({ user }) => {
   const [name, setName] = useState('');
   const [projectType, setProjectType] = useState<'MC' | 'FW' | 'HI'>('MC');
   const [code, setCode] = useState('');
+  const [templateKey, setTemplateKey] = useState('');
   const [createError, setCreateError] = useState<string | null>(null);
 
   const { data: projects = [], isLoading } = useQuery({
@@ -69,7 +70,12 @@ export const ProjectsPage: React.FC<{ user: AuthUser }> = ({ user }) => {
   });
 
   const createMutation = useMutation({
-    mutationFn: (payload: { name: string; projectType: 'MC' | 'FW' | 'HI'; code?: string }) =>
+    mutationFn: (payload: {
+      name: string;
+      projectType: 'MC' | 'FW' | 'HI';
+      code?: string;
+      templateKey?: string;
+    }) =>
       apiFetch<ProjectItem>('/projects', {
         method: 'POST',
         body: JSON.stringify(payload),
@@ -79,6 +85,7 @@ export const ProjectsPage: React.FC<{ user: AuthUser }> = ({ user }) => {
       setShowCreate(false);
       setName('');
       setCode('');
+      setTemplateKey('');
       setCreateError(null);
       // SRS 6.3: Members panel opens straight away on project creation
       setMembersProjectId(created.id);
@@ -336,6 +343,7 @@ export const ProjectsPage: React.FC<{ user: AuthUser }> = ({ user }) => {
                   name,
                   projectType,
                   ...(code.trim() ? { code: code.trim() } : {}),
+                  ...(templateKey ? { templateKey } : {}),
                 });
               }}
               className="space-y-4"
@@ -378,6 +386,22 @@ export const ProjectsPage: React.FC<{ user: AuthUser }> = ({ user }) => {
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm uppercase"
                   placeholder={`Leave blank to auto-assign ${projectType}xx`}
                 />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Starter Template (Optional)
+                </label>
+                <select
+                  value={templateKey}
+                  onChange={(e) => setTemplateKey(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                >
+                  <option value="">Blank Project</option>
+                  <option value="UAV_FLIGHT">UAV Flight Test Program (2 Milestones, 4 Lists)</option>
+                  <option value="FIRMWARE_RELEASE">Firmware / Software Release (2 Milestones, 4 Lists)</option>
+                  <option value="HARDWARE_SPRINT">Hardware R&amp;D Sprint (2 Milestones, 4 Lists)</option>
+                </select>
               </div>
 
               <div className="flex justify-end gap-2 pt-2">

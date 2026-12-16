@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { AuthUser, apiFetch } from '../lib/api';
 import { useToast } from './Toast';
+import { CommandPalette } from './CommandPalette';
 
 interface AppShellProps {
   user: AuthUser;
@@ -32,9 +33,32 @@ export const AppShell: React.FC<AppShellProps> = ({
 }) => {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [prefsOpen, setPrefsOpen] = useState(false);
+  const [notifPref, setNotifPref] = useState<'EMAIL' | 'WEB' | 'DIGEST'>('EMAIL');
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { notify } = useToast();
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCmdOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    if (!prefsOpen) return;
+    apiFetch<{ notificationPreference: 'EMAIL' | 'WEB' | 'DIGEST' }>('/auth/preferences')
+      .then((res) => {
+        if (res?.notificationPreference) setNotifPref(res.notificationPreference);
+      })
+      .catch(() => {});
+  }, [prefsOpen]);
 
   useEffect(() => {
     if (!user?.id) return;
@@ -218,6 +242,18 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
 
           <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setCmdOpen(true)}
+              title="Quick Jump (Ctrl+K)"
+              className="hidden items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs text-slate-500 hover:border-slate-300 hover:bg-slate-100 sm:inline-flex"
+            >
+              <Search className="h-3.5 w-3.5" />
+              <span>Quick jump</span>
+              <kbd className="rounded bg-white px-1 py-0.5 text-[10px] font-semibold text-slate-400">
+                Ctrl K
+              </kbd>
+            </button>
             <NavLink
               to="/projects"
               title="Projects & Quick Create"
@@ -247,21 +283,34 @@ export const AppShell: React.FC<AppShellProps> = ({
                     <span className="text-xs font-bold text-[#1d153d]">
                       Notifications
                     </span>
-                    {(notifData?.unreadCount ?? 0) > 0 && (
+                    <div className="flex items-center gap-2">
+                      {(notifData?.unreadCount ?? 0) > 0 && (
+                        <button
+                          onClick={async () => {
+                            await apiFetch('/notifications/read-all', {
+                              method: 'POST',
+                            });
+                            qc.invalidateQueries({
+                              queryKey: ['in-app-notifications'],
+                            });
+                          }}
+                          className="text-[11px] font-semibold text-blue-600 hover:underline"
+                        >
+                          Mark all read
+                        </button>
+                      )}
                       <button
-                        onClick={async () => {
-                          await apiFetch('/notifications/read-all', {
-                            method: 'POST',
-                          });
-                          qc.invalidateQueries({
-                            queryKey: ['in-app-notifications'],
-                          });
+                        type="button"
+                        onClick={() => {
+                          setNotifOpen(false);
+                          setPrefsOpen(true);
                         }}
-                        className="text-[11px] font-semibold text-blue-600 hover:underline"
+                        title="Notification Preferences"
+                        className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-[#1d153d]"
                       >
-                        Mark all read
+                        <Settings className="h-3.5 w-3.5" />
                       </button>
-                    )}
+                    </div>
                   </div>
                   <div className="max-h-72 divide-y divide-slate-100 overflow-y-auto">
                     {(notifData?.items ?? []).length === 0 ? (
@@ -317,6 +366,76 @@ export const AppShell: React.FC<AppShellProps> = ({
           <Outlet />
         </main>
       </div>
+
+      <CommandPalette
+        open={cmdOpen}
+        onClose={() => setCmdOpen(false)}
+        isAdmin={user.appRole === 'ADMINISTRATOR'}
+      />
+
+      {prefsOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/40 p-4"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-base font-bold text-[#1d153d]">
+                Notification Preferences
+              </h2>
+              <button
+                type="button"
+                onClick={() => setPrefsOpen(false)}
+                className="rounded p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-4 text-sm">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-600">
+                  Notification Delivery Mode
+                </label>
+                <select
+                  value={notifPref}
+                  onChange={(e) => setNotifPref(e.target.value as any)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                >
+                  <option value="EMAIL">Email + In-App Alerts</option>
+                  <option value="WEB">In-App Web Alerts Only</option>
+                  <option value="DIGEST">Daily IST Digest Summaries (09:15 &amp; 16:15)</option>
+                </select>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setPrefsOpen(false)}
+                  className="rounded-lg border border-slate-200 px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await apiFetch('/auth/preferences', {
+                      method: 'PATCH',
+                      body: JSON.stringify({
+                        notificationPreference: notifPref,
+                      }),
+                    });
+                    notify('Notification preferences saved');
+                    setPrefsOpen(false);
+                  }}
+                  className="rounded-lg bg-[#1d153d] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#2b2057]"
+                >
+                  Save Preferences
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

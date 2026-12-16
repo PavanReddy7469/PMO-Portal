@@ -7,11 +7,19 @@ import {
   HttpStatus,
   Param,
   ParseIntPipe,
+  Patch,
   Post,
   Req,
   Res,
 } from '@nestjs/common';
-import { IsNotEmpty, IsString, MinLength } from 'class-validator';
+import { NotificationPreference } from '@prisma/client';
+import {
+  IsEnum,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  MinLength,
+} from 'class-validator';
 import { Request, Response } from 'express';
 import { AuthService } from './auth.service';
 import { SESSION_COOKIE_NAME } from './auth.guard';
@@ -47,6 +55,12 @@ class CreateTokenDto {
   @IsString()
   @IsNotEmpty()
   name!: string;
+}
+
+class UpdatePreferencesDto {
+  @IsOptional()
+  @IsEnum(NotificationPreference)
+  notificationPreference?: NotificationPreference;
 }
 
 @Controller('auth')
@@ -134,5 +148,18 @@ export class AuthController {
     @Param('id', ParseIntPipe) id: number,
   ) {
     return this.authService.revokeApiToken(user.id, id);
+  }
+
+  @Get('preferences')
+  getPreferences(@CurrentUser() user: AuthenticatedUser) {
+    return this.authService.getPreferences(user.id);
+  }
+
+  @Patch('preferences')
+  updatePreferences(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: UpdatePreferencesDto,
+  ) {
+    return this.authService.updatePreferences(user.id, dto);
   }
 }
