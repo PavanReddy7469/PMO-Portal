@@ -176,6 +176,14 @@ class AddCommentDto {
 export class TasksController {
   constructor(private readonly tasksService: TasksService) {}
 
+  @Get('tasks')
+  listAllTasks(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: Record<string, string>,
+  ) {
+    return this.tasksService.listAllTasks(user, query as any);
+  }
+
   @Get('tasks/my')
   listMyTasks(
     @CurrentUser() user: AuthenticatedUser,

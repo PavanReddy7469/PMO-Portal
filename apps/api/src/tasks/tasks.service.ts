@@ -403,6 +403,54 @@ export class TasksService {
     }));
   }
 
+  async listAllTasks(
+    user: AuthenticatedUser,
+    query?: TaskFilterQuery & { projectId?: string },
+  ) {
+    const andClauses = this.buildTaskFilterWhere({
+      ...query,
+      view: query?.view ?? 'all',
+    });
+
+    if (!query?.search?.trim() && query?.view === 'my') {
+      andClauses.push({ isActive: true, assigneeId: user.id });
+    }
+
+    const projectIdNum = query?.projectId ? Number(query.projectId) : null;
+
+    const tasks = await this.prisma.task.findMany({
+      where: {
+        ...(projectIdNum && !Number.isNaN(projectIdNum)
+          ? { projectId: projectIdNum }
+          : {}),
+        project:
+          user.appRole === AppRole.ADMINISTRATOR
+            ? undefined
+            : { members: { some: { userId: user.id } } },
+        ...(andClauses.length > 0 ? { AND: andClauses } : {}),
+      },
+      orderBy: [{ isActive: 'desc' }, { priority: 'asc' }, { dueDate: 'asc' }, { id: 'asc' }],
+      include: {
+        project: { select: { id: true, code: true, name: true } },
+        assignee: { select: { id: true, name: true, employeeId: true } },
+        taskList: { select: { id: true, title: true } },
+      },
+    });
+
+    return tasks.map((t) => ({
+      ...t,
+      assignee: t.assignee
+        ? {
+            ...t.assignee,
+            displayName: formatUserDisplayName(
+              t.assignee.name,
+              t.assignee.employeeId,
+            ),
+          }
+        : null,
+    }));
+  }
+
   async listMyTasks(user: AuthenticatedUser, query?: TaskFilterQuery) {
     const andClauses = this.buildTaskFilterWhere(query);
     const tasks = await this.prisma.task.findMany({

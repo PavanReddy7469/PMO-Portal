@@ -57,7 +57,7 @@ const queryClient = new QueryClient({
 function getPageTitle(pathname: string, userName?: string): string {
   if (pathname === '/') return userName ? `Dashboard for ${userName}` : 'Dashboard';
   if (pathname.startsWith('/projects')) return 'Projects';
-  if (pathname.startsWith('/tasks')) return 'My Tasks';
+  if (pathname.startsWith('/tasks')) return 'Tasks';
   if (pathname.startsWith('/calendar')) return 'Calendar';
   if (pathname.startsWith('/search')) return 'Search';
   if (pathname.startsWith('/people')) return 'People & Roles';
