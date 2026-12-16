@@ -823,7 +823,7 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({
                   );
                   if (suggestions.length === 0) return null;
                   return (
-                    <div className="absolute bottom-full left-0 z-20 mb-1 max-h-40 w-64 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1 shadow-lg">
+                    <div className="absolute top-full left-0 z-30 mt-1 max-h-44 w-64 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1 shadow-lg">
                       {suggestions.slice(0, 6).map((m: any) => {
                         const firstName = (m.name || m.displayName).split(' ')[0];
                         return (
