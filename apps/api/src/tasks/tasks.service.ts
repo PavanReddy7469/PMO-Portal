@@ -75,6 +75,32 @@ export class TasksService {
   ) {}
 
   /**
+   * Keep an assignee's open priority queue gap-free and duplicate-free (P1..PN)
+   * without affecting any other person's priorities.
+   */
+  private async repackAssigneeQueue(
+    tx: any,
+    projectId: number,
+    assigneeId: number | null,
+  ) {
+    const rows =
+      (await tx.task.findMany?.({
+        where: { projectId, isActive: true, assigneeId },
+        orderBy: [{ priority: 'asc' }, { id: 'asc' }],
+        select: { id: true, priority: true },
+      })) ?? [];
+    for (let i = 0; i < rows.length; i++) {
+      const desired = i + 1;
+      if (rows[i].priority !== desired) {
+        await tx.task.update({
+          where: { id: rows[i].id },
+          data: { priority: desired },
+        });
+      }
+    }
+  }
+
+  /**
    * BR-06: Generate next task code for project (e.g. MC01-001).
    */
   async generateNextTaskCode(projectId: number, projectCode: string): Promise<string> {
@@ -171,17 +197,23 @@ export class TasksService {
       project.columns[0];
 
     const task = await this.prisma.$transaction(async (tx) => {
-      // BR-11 & BR-12: Priority queue placement
+      // BR-11 & BR-12: Per-assignee priority queue placement (independent per user)
+      const targetAssigneeId = input.assigneeId ?? null;
       let targetPriority = input.priority;
       if (!targetPriority || targetPriority < 1) {
         const agg = await tx.task.aggregate({
-          where: { projectId, isActive: true },
+          where: { projectId, isActive: true, assigneeId: targetAssigneeId },
           _max: { priority: true },
         });
         targetPriority = (agg._max.priority ?? 0) + 1;
       } else {
         await tx.task.updateMany({
-          where: { projectId, isActive: true, priority: { gte: targetPriority } },
+          where: {
+            projectId,
+            isActive: true,
+            assigneeId: targetAssigneeId,
+            priority: { gte: targetPriority },
+          },
           data: { priority: { increment: 1 } },
         });
       }
@@ -198,7 +230,7 @@ export class TasksService {
           color: input.color ?? '#3b82f6',
           category: input.category ?? null,
           tags: input.tags ?? [],
-          assigneeId: input.assigneeId ?? null,
+          assigneeId: targetAssigneeId,
           creatorId: user.id,
           milestoneId: grouping.milestoneId,
           taskListId: grouping.taskListId,
@@ -210,6 +242,8 @@ export class TasksService {
           assignee: { select: { id: true, name: true, employeeId: true } },
         },
       });
+
+      await this.repackAssigneeQueue(tx, projectId, targetAssigneeId);
 
       await tx.taskHistory.create({
         data: {
@@ -620,22 +654,39 @@ export class TasksService {
         : null;
 
     const updated = await this.prisma.$transaction(async (tx) => {
-      // BR-12: Priority renumbering on explicit priority change
-      if (
-        input.priority !== undefined &&
-        input.priority >= 1 &&
-        existing.isActive &&
-        input.priority !== existing.priority
-      ) {
-        await tx.task.updateMany({
-          where: {
-            projectId: existing.projectId,
-            isActive: true,
-            id: { not: taskId },
-            priority: { gte: input.priority },
-          },
-          data: { priority: { increment: 1 } },
-        });
+      const oldAssigneeId = existing.assigneeId ?? null;
+      const newAssigneeId =
+        input.assigneeId !== undefined ? (input.assigneeId ?? null) : oldAssigneeId;
+      const assigneeChanged = newAssigneeId !== oldAssigneeId;
+      let resolvedPriority = input.priority;
+
+      if (existing.isActive) {
+        if (assigneeChanged && resolvedPriority === undefined) {
+          const agg = await tx.task.aggregate({
+            where: {
+              projectId: existing.projectId,
+              isActive: true,
+              assigneeId: newAssigneeId,
+            },
+            _max: { priority: true },
+          });
+          resolvedPriority = (agg._max.priority ?? 0) + 1;
+        } else if (
+          resolvedPriority !== undefined &&
+          resolvedPriority >= 1 &&
+          (resolvedPriority !== existing.priority || assigneeChanged)
+        ) {
+          await tx.task.updateMany({
+            where: {
+              projectId: existing.projectId,
+              isActive: true,
+              assigneeId: newAssigneeId,
+              id: { not: taskId },
+              priority: { gte: resolvedPriority },
+            },
+            data: { priority: { increment: 1 } },
+          });
+        }
       }
 
       const row = await tx.task.update({
@@ -648,7 +699,7 @@ export class TasksService {
           ...(input.assigneeId !== undefined
             ? { assigneeId: input.assigneeId }
             : {}),
-          ...(input.priority !== undefined ? { priority: input.priority } : {}),
+          ...(resolvedPriority !== undefined ? { priority: resolvedPriority } : {}),
           ...(startDate !== undefined ? { startDate } : {}),
           ...(dueDate !== undefined ? { dueDate } : {}),
           ...(input.color !== undefined ? { color: input.color } : {}),
@@ -662,6 +713,13 @@ export class TasksService {
             : {}),
         },
       });
+
+      if (existing.isActive && (resolvedPriority !== undefined || assigneeChanged)) {
+        await this.repackAssigneeQueue(tx, existing.projectId, newAssigneeId);
+        if (assigneeChanged) {
+          await this.repackAssigneeQueue(tx, existing.projectId, oldAssigneeId);
+        }
+      }
 
       await tx.taskHistory.create({
         data: {
@@ -755,8 +813,10 @@ export class TasksService {
     const updated = await this.prisma.$transaction(async (tx) => {
       let nextPriority = existing.priority;
 
+      const assigneeScope = existing.assigneeId ?? null;
+
       if (isClosing && existing.isActive) {
-        // BR-13: Drop to P0 and move open tasks below it up by 1
+        // BR-13: Drop to P0 and move open tasks below it up by 1 (for this assignee only)
         const oldPriority = existing.priority;
         nextPriority = 0;
         if (oldPriority > 0) {
@@ -764,6 +824,7 @@ export class TasksService {
             where: {
               projectId: existing.projectId,
               isActive: true,
+              assigneeId: assigneeScope,
               id: { not: taskId },
               priority: { gt: oldPriority },
             },
@@ -771,9 +832,13 @@ export class TasksService {
           });
         }
       } else if (isReopening) {
-        // Reopening joins end of open priority queue
+        // Reopening joins end of this assignee's open priority queue
         const agg = await tx.task.aggregate({
-          where: { projectId: existing.projectId, isActive: true },
+          where: {
+            projectId: existing.projectId,
+            isActive: true,
+            assigneeId: assigneeScope,
+          },
           _max: { priority: true },
         });
         nextPriority = (agg._max.priority ?? 0) + 1;
@@ -789,6 +854,10 @@ export class TasksService {
           priority: nextPriority,
         },
       });
+
+      if (isClosing || isReopening) {
+        await this.repackAssigneeQueue(tx, existing.projectId, assigneeScope);
+      }
 
       await tx.taskHistory.create({
         data: {

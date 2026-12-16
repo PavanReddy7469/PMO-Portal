@@ -198,6 +198,7 @@ describe('Day 2 Task Rules (BR-06, BR-08, BR-10..13, BR-16, BR-17, BR-24, BR-25)
       where: {
         projectId: 1,
         isActive: true,
+        assigneeId: 2,
         id: { not: 10 },
         priority: { gt: 1 },
       },
