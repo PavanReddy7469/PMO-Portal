@@ -330,11 +330,12 @@ export const ProjectWorkspacePage: React.FC = () => {
         </DndContext>
       )}
 
-      {/* List View (Grouped by Task List with Progress Bars & Coloured Status Pills) */}
+      {/* List View */}
       {mode === 'list' && (
         <GroupedTaskList
           tasks={tasks}
           members={membersData?.members ?? []}
+          groupByTaskList={filters.taskListIds.length > 0}
           onSelectTask={openTask}
           onAddTaskInGroup={(taskListId) => {
             setCreateTaskListId(taskListId ? String(taskListId) : '');
@@ -1436,6 +1437,7 @@ const DraggableTaskRow: React.FC<{
 const GroupedTaskList: React.FC<{
   tasks: any[];
   members: any[];
+  groupByTaskList: boolean;
   onSelectTask: (id: number) => void;
   onAddTaskInGroup: (taskListId: number | null) => void;
   onMoveStatus: (taskId: number, status: string) => void;
@@ -1443,6 +1445,7 @@ const GroupedTaskList: React.FC<{
 }> = ({
   tasks,
   members,
+  groupByTaskList,
   onSelectTask,
   onAddTaskInGroup,
   onMoveStatus,
@@ -1454,16 +1457,19 @@ const GroupedTaskList: React.FC<{
   );
   const groups = new Map<string, { taskListId: number | null; items: any[] }>();
 
-  const hasAnyTaskLists = tasks.some((t) => Boolean(t.taskListId));
-  for (const t of tasks) {
-    const key = t.taskList?.title ?? 'General (No Task List)';
-    const tlId = t.taskListId ?? null;
-    const entry: { taskListId: number | null; items: any[] } = groups.get(key) ?? {
-      taskListId: tlId,
-      items: [],
-    };
-    entry.items.push(t);
-    groups.set(key, entry);
+  if (groupByTaskList) {
+    for (const t of tasks) {
+      const key = t.taskList?.title ?? 'General (No Task List)';
+      const tlId = t.taskListId ?? null;
+      const entry: { taskListId: number | null; items: any[] } = groups.get(key) ?? {
+        taskListId: tlId,
+        items: [],
+      };
+      entry.items.push(t);
+      groups.set(key, entry);
+    }
+  } else if (tasks.length > 0) {
+    groups.set('All Tasks', { taskListId: null, items: tasks });
   }
 
   if (tasks.length === 0) {
@@ -1500,9 +1506,9 @@ const GroupedTaskList: React.FC<{
             <DroppableListGroup
               key={groupName}
               droppableId={droppableId}
-              enabled={hasAnyTaskLists}
+              enabled={groupByTaskList}
             >
-              {hasAnyTaskLists && (
+              {groupByTaskList && (
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/90 px-4 py-2.5">
                   <div className="flex items-center gap-3">
                     <span className="text-sm font-bold text-[#1d153d]">

@@ -13,12 +13,13 @@ describe('FilterDrawer helpers', () => {
     const filters = {
       ...EMPTY_TASK_FILTERS,
       statuses: ['OPEN', 'IN_REVIEW'],
+      taskListIds: ['3', 'none'],
       priorities: [1, 2],
       dueFrom: '2026-12-15',
     };
-    expect(countActiveFilters(filters)).toBe(3);
+    expect(countActiveFilters(filters)).toBe(4);
     expect(filtersToQueryString(filters)).toBe(
-      'statuses=OPEN%2CIN_REVIEW&priorities=1%2C2&dueFrom=2026-12-15',
+      'statuses=OPEN%2CIN_REVIEW&taskListIds=3%2Cnone&priorities=1%2C2&dueFrom=2026-12-15',
     );
   });
 });

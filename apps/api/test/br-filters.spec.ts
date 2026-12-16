@@ -45,6 +45,7 @@ describe('Multi-field AND / Within-field OR Filters (BR-44)', () => {
       statuses: 'OPEN,IN_REVIEW',
       priorities: '1,2',
       ownerIds: '5,unassigned',
+      taskListIds: '3,none',
       dueFrom: '2026-12-15',
       dueTo: '2026-12-31',
     });
@@ -56,6 +57,7 @@ describe('Multi-field AND / Within-field OR Filters (BR-44)', () => {
           AND: expect.arrayContaining([
             { status: { in: ['OPEN', 'IN_REVIEW'] } },
             { OR: [{ assigneeId: { in: [5] } }, { assigneeId: null }] },
+            { OR: [{ taskListId: { in: [3] } }, { taskListId: null }] },
             { priority: { in: [1, 2] } },
             {
               dueDate: {
