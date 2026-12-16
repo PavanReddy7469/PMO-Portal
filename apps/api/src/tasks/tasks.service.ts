@@ -41,6 +41,7 @@ export interface TaskFilterQuery {
   statuses?: string; // comma-separated TaskStatus
   taskStates?: string; // comma-separated 'active' | 'closed'
   ownerIds?: string; // comma-separated userIds or 'unassigned'
+  taskListIds?: string; // comma-separated taskListIds or 'none'
   priorities?: string; // comma-separated numbers 0..10
   startFrom?: string;
   startTo?: string;
@@ -306,6 +307,20 @@ export class TasksService {
       if (numericIds.length > 0) ownerOr.push({ assigneeId: { in: numericIds } });
       if (includeUnassigned) ownerOr.push({ assigneeId: null });
       if (ownerOr.length > 0) andClauses.push({ OR: ownerOr });
+    }
+
+    if (query?.taskListIds && query.taskListIds.trim()) {
+      const tokens = query.taskListIds.split(',').map((s) => s.trim());
+      const includeNone = tokens.includes('none');
+      const numericIds = tokens
+        .filter((t) => t !== 'none')
+        .map((t) => Number(t))
+        .filter((n) => !Number.isNaN(n));
+
+      const listOr: any[] = [];
+      if (numericIds.length > 0) listOr.push({ taskListId: { in: numericIds } });
+      if (includeNone) listOr.push({ taskListId: null });
+      if (listOr.length > 0) andClauses.push({ OR: listOr });
     }
 
     if (query?.priorities && query.priorities.trim()) {

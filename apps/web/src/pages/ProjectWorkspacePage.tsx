@@ -51,7 +51,6 @@ export const ProjectWorkspacePage: React.FC = () => {
   const [mode, setMode] = useState<
     | 'board'
     | 'list'
-    | 'tree'
     | 'gantt'
     | 'dashboard'
     | 'reports'
@@ -279,7 +278,6 @@ export const ProjectWorkspacePage: React.FC = () => {
                 ['dashboard', 'Dashboard'],
                 ['board', 'Board'],
                 ['list', 'List'],
-                ['tree', 'Task Lists'],
                 ['gantt', 'Gantt'],
                 ['reports', 'Reports'],
                 ['timesheets', 'Timesheets'],
@@ -361,9 +359,6 @@ export const ProjectWorkspacePage: React.FC = () => {
       {mode === 'dashboard' && (
         <ProjectDashboardTab projectId={pid} onSelectTask={setSelectedTaskId} />
       )}
-      {mode === 'tree' && (
-        <ProjectTreeTab projectId={pid} onSelectTask={setSelectedTaskId} />
-      )}
       {mode === 'gantt' && (
         <ProjectGantt
           tasks={tasks}
@@ -400,6 +395,11 @@ export const ProjectWorkspacePage: React.FC = () => {
         open={filterOpen}
         initialFilters={filters}
         owners={membersData?.members ?? []}
+        taskLists={(hierarchyData?.taskLists ?? []).map((l: any) => ({
+          id: l.id,
+          title: l.title,
+          milestoneTitle: l.milestone?.title ?? null,
+        }))}
         onApply={setFilters}
         onClose={() => setFilterOpen(false)}
       />
@@ -667,222 +667,6 @@ const ProjectDashboardTab: React.FC<{
           onSelectTask={onSelectTask}
         />
       </div>
-    </div>
-  );
-};
-
-const ProjectTreeTab: React.FC<{
-  projectId: number;
-  onSelectTask: (id: number) => void;
-}> = ({ projectId, onSelectTask }) => {
-  const qc = useQueryClient();
-  const [mTitle, setMTitle] = useState('');
-  const [lTitle, setLTitle] = useState('');
-  const [lMilestoneId, setLMilestoneId] = useState('');
-  const [treeErr, setTreeErr] = useState<string | null>(null);
-
-  const { data } = useQuery({
-    queryKey: ['project-tree', projectId],
-    queryFn: () => apiFetch<any>(`/projects/${projectId}/tree`),
-  });
-  if (!data) return <div className="p-4 text-sm text-slate-500">Loading...</div>;
-
-  const refreshTree = () => {
-    qc.invalidateQueries({ queryKey: ['project-tree', projectId] });
-    qc.invalidateQueries({ queryKey: ['project-hierarchy', projectId] });
-  };
-
-  return (
-    <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
-      {treeErr && (
-        <div className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">{treeErr}</div>
-      )}
-
-      <div className="grid grid-cols-1 gap-3 rounded-xl bg-slate-50 p-3 md:grid-cols-2">
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            try {
-              await apiFetch(`/projects/${projectId}/milestones`, {
-                method: 'POST',
-                body: JSON.stringify({ title: mTitle }),
-              });
-              setMTitle('');
-              setTreeErr(null);
-              refreshTree();
-            } catch (err) {
-              setTreeErr(err instanceof ApiError ? err.message : 'Failed');
-            }
-          }}
-          className="flex gap-2"
-        >
-          <input
-            required
-            value={mTitle}
-            onChange={(e) => setMTitle(e.target.value)}
-            placeholder="New milestone title..."
-            className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-          />
-          <button type="submit" className="rounded-lg bg-[#1d153d] px-3 py-1.5 text-xs font-semibold text-white">
-            + Milestone
-          </button>
-        </form>
-
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            try {
-              await apiFetch(`/projects/${projectId}/task-lists`, {
-                method: 'POST',
-                body: JSON.stringify({
-                  title: lTitle,
-                  milestoneId: lMilestoneId ? Number(lMilestoneId) : null,
-                }),
-              });
-              setLTitle('');
-              setTreeErr(null);
-              refreshTree();
-            } catch (err) {
-              setTreeErr(err instanceof ApiError ? err.message : 'Failed');
-            }
-          }}
-          className="flex gap-2"
-        >
-          <input
-            required
-            value={lTitle}
-            onChange={(e) => setLTitle(e.target.value)}
-            placeholder="New task list..."
-            className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-          />
-          <select
-            value={lMilestoneId}
-            onChange={(e) => setLMilestoneId(e.target.value)}
-            className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
-          >
-            <option value="">No milestone</option>
-            {data.milestones.map((m: any) => (
-              <option key={m.id} value={m.id}>{m.title}</option>
-            ))}
-          </select>
-          <button type="submit" className="rounded-lg bg-[#1d153d] px-3 py-1.5 text-xs font-semibold text-white">
-            + List
-          </button>
-        </form>
-      </div>
-
-      {data.milestones.map((m: any) => (
-        <div key={m.id} className="space-y-2 border-l-2 border-[#1d153d] pl-4">
-          <div className="flex items-center justify-between">
-            <span className="font-bold text-[#1d153d]">
-              Milestone: {m.title}
-              {m.dateReached && (
-                <span className="ml-2 rounded bg-emerald-100 px-2 py-0.5 text-[10px] text-emerald-800">
-                  Reached
-                </span>
-              )}
-            </span>
-            <div className="flex gap-2 text-xs">
-              {!m.dateReached && (
-                <button
-                  onClick={async () => {
-                    await apiFetch(`/projects/${projectId}/milestones/${m.id}`, {
-                      method: 'PATCH',
-                      body: JSON.stringify({ dateReached: new Date().toISOString().slice(0, 10) }),
-                    });
-                    refreshTree();
-                  }}
-                  className="text-emerald-700 hover:underline"
-                >
-                  Mark Reached
-                </button>
-              )}
-              <button
-                onClick={async () => {
-                  await apiFetch(`/projects/${projectId}/milestones/${m.id}`, { method: 'DELETE' });
-                  refreshTree();
-                }}
-                className="text-red-600 hover:underline"
-              >
-                Delete
-              </button>
-            </div>
-          </div>
-          {m.taskLists.map((l: any) => (
-            <div key={l.id} className="ml-3 space-y-1 border-l border-slate-300 pl-3">
-              <div className="flex items-center justify-between text-sm font-semibold text-slate-700">
-                <span>{l.title}</span>
-                <button
-                  onClick={async () => {
-                    await apiFetch(`/projects/${projectId}/task-lists/${l.id}`, { method: 'DELETE' });
-                    refreshTree();
-                  }}
-                  className="text-xs font-normal text-red-600 hover:underline"
-                >
-                  Delete List
-                </button>
-              </div>
-              {l.tasks.map((t: any) => (
-                <button
-                  key={t.id}
-                  onClick={() => onSelectTask(t.id)}
-                  className="block text-left text-xs text-slate-700 hover:text-[#1d153d] hover:underline"
-                >
-                  {t.code} — {t.title} ({t.subtasks.length} subtasks)
-                </button>
-              ))}
-            </div>
-          ))}
-        </div>
-      ))}
-
-      {data.orphanLists && data.orphanLists.length > 0 && (
-        <div className="space-y-3">
-          <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
-            Task Lists
-          </div>
-          {data.orphanLists.map((l: any) => (
-            <div key={l.id} className="space-y-1.5 rounded-lg border border-slate-200 p-3">
-              <div className="flex items-center justify-between text-sm font-semibold text-[#1d153d]">
-                <span>{l.title} ({l.tasks.length} tasks)</span>
-                <button
-                  onClick={async () => {
-                    await apiFetch(`/projects/${projectId}/task-lists/${l.id}`, { method: 'DELETE' });
-                    refreshTree();
-                  }}
-                  className="text-xs font-normal text-red-600 hover:underline"
-                >
-                  Delete List
-                </button>
-              </div>
-              {l.tasks.map((t: any) => (
-                <button
-                  key={t.id}
-                  onClick={() => onSelectTask(t.id)}
-                  className="block text-left text-xs text-slate-700 hover:text-[#1d153d] hover:underline"
-                >
-                  {t.code} — {t.title} ({t.subtasks.length} subtasks)
-                </button>
-              ))}
-            </div>
-          ))}
-        </div>
-      )}
-
-      {data.unassignedTasks.length > 0 && (
-        <div className="space-y-1 border-l-2 border-slate-300 pl-4">
-          <div className="font-bold text-slate-600">Tasks without a Task List</div>
-          {data.unassignedTasks.map((t: any) => (
-            <button
-              key={t.id}
-              onClick={() => onSelectTask(t.id)}
-              className="block text-left text-xs text-slate-700 hover:underline"
-            >
-              {t.code} — {t.title}
-            </button>
-          ))}
-        </div>
-      )}
     </div>
   );
 };
@@ -1177,8 +961,25 @@ const ProjectSettingsTab: React.FC<{ project: any }> = ({ project }) => {
   const [overdueFlagDays, setOverdueFlagDays] = useState(project.overdueFlagDays ? String(project.overdueFlagDays) : '');
   const [overdueFlagColor, setOverdueFlagColor] = useState(project.overdueFlagColor || '#ef4444');
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [mTitle, setMTitle] = useState('');
+  const [lTitle, setLTitle] = useState('');
+  const [lMilestoneId, setLMilestoneId] = useState('');
+
+  const { data: hierarchy } = useQuery({
+    queryKey: ['project-hierarchy', project.id],
+    queryFn: () =>
+      apiFetch<{ milestones: any[]; taskLists: any[] }>(
+        `/projects/${project.id}/hierarchy`,
+      ),
+  });
+
+  const refreshHierarchy = () => {
+    qc.invalidateQueries({ queryKey: ['project-hierarchy', project.id] });
+    qc.invalidateQueries({ queryKey: ['project-tasks', project.id] });
+  };
 
   return (
+    <div className="space-y-6">
     <form
       onSubmit={async (e) => {
         e.preventDefault();
@@ -1369,6 +1170,208 @@ const ProjectSettingsTab: React.FC<{ project: any }> = ({ project }) => {
         Save Project Settings
       </button>
     </form>
+
+    <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-6 text-sm shadow-sm">
+      <div className="border-b border-slate-100 pb-3">
+        <h3 className="text-sm font-bold uppercase tracking-wider text-[#1d153d]">
+          Milestones &amp; Task Lists
+        </h3>
+        <p className="text-xs text-slate-500">
+          Create and organize milestones and task lists. Filter tasks by task list from the Filter drawer in Board, List, or Gantt.
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 rounded-xl bg-slate-50 p-3 md:grid-cols-2">
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!mTitle.trim()) return;
+            try {
+              await apiFetch(`/projects/${project.id}/milestones`, {
+                method: 'POST',
+                body: JSON.stringify({ title: mTitle.trim() }),
+              });
+              setMTitle('');
+              notify('Milestone created');
+              refreshHierarchy();
+            } catch (err) {
+              notify(err instanceof ApiError ? err.message : 'Failed to create milestone', 'error');
+            }
+          }}
+          className="flex gap-2"
+        >
+          <input
+            required
+            value={mTitle}
+            onChange={(e) => setMTitle(e.target.value)}
+            placeholder="New milestone title..."
+            className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+          />
+          <button
+            type="submit"
+            className="rounded-lg bg-[#1d153d] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#2b2057]"
+          >
+            + Milestone
+          </button>
+        </form>
+
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!lTitle.trim()) return;
+            try {
+              await apiFetch(`/projects/${project.id}/task-lists`, {
+                method: 'POST',
+                body: JSON.stringify({
+                  title: lTitle.trim(),
+                  milestoneId: lMilestoneId ? Number(lMilestoneId) : null,
+                }),
+              });
+              setLTitle('');
+              notify('Task list created');
+              refreshHierarchy();
+            } catch (err) {
+              notify(err instanceof ApiError ? err.message : 'Failed to create task list', 'error');
+            }
+          }}
+          className="flex gap-2"
+        >
+          <input
+            required
+            value={lTitle}
+            onChange={(e) => setLTitle(e.target.value)}
+            placeholder="New task list..."
+            className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+          />
+          <select
+            value={lMilestoneId}
+            onChange={(e) => setLMilestoneId(e.target.value)}
+            className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
+          >
+            <option value="">No milestone</option>
+            {(hierarchy?.milestones ?? []).map((m: any) => (
+              <option key={m.id} value={m.id}>
+                {m.title}
+              </option>
+            ))}
+          </select>
+          <button
+            type="submit"
+            className="rounded-lg bg-[#1d153d] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#2b2057]"
+          >
+            + Task List
+          </button>
+        </form>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div className="space-y-2">
+          <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+            Milestones ({hierarchy?.milestones?.length ?? 0})
+          </div>
+          {(hierarchy?.milestones ?? []).length === 0 ? (
+            <div className="rounded-lg border border-dashed border-slate-200 p-3 text-xs text-slate-400">
+              No milestones yet.
+            </div>
+          ) : (
+            (hierarchy?.milestones ?? []).map((m: any) => (
+              <div
+                key={m.id}
+                className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-xs"
+              >
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold text-[#1d153d]">{m.title}</span>
+                  {m.dateReached && (
+                    <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
+                      Reached
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  {!m.dateReached && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await apiFetch(`/projects/${project.id}/milestones/${m.id}`, {
+                          method: 'PATCH',
+                          body: JSON.stringify({
+                            dateReached: new Date().toISOString().slice(0, 10),
+                          }),
+                        });
+                        notify('Milestone marked reached');
+                        refreshHierarchy();
+                      }}
+                      className="text-emerald-700 hover:underline"
+                    >
+                      Mark Reached
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await apiFetch(`/projects/${project.id}/milestones/${m.id}`, {
+                        method: 'DELETE',
+                      });
+                      notify('Milestone deleted');
+                      refreshHierarchy();
+                    }}
+                    className="text-red-600 hover:underline"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        <div className="space-y-2">
+          <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+            Task Lists ({hierarchy?.taskLists?.length ?? 0})
+          </div>
+          {(hierarchy?.taskLists ?? []).length === 0 ? (
+            <div className="rounded-lg border border-dashed border-slate-200 p-3 text-xs text-slate-400">
+              No task lists yet.
+            </div>
+          ) : (
+            (hierarchy?.taskLists ?? []).map((l: any) => {
+              const ms = (hierarchy?.milestones ?? []).find(
+                (m: any) => m.id === l.milestoneId,
+              );
+              return (
+                <div
+                  key={l.id}
+                  className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-xs"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="font-semibold text-[#1d153d]">{l.title}</span>
+                    {ms && (
+                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">
+                        {ms.title}
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await apiFetch(`/projects/${project.id}/task-lists/${l.id}`, {
+                        method: 'DELETE',
+                      });
+                      notify('Task list deleted');
+                      refreshHierarchy();
+                    }}
+                    className="text-red-600 hover:underline"
+                  >
+                    Delete
+                  </button>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
+    </div>
+    </div>
   );
 };
 

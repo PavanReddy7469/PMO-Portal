@@ -6,6 +6,7 @@ export interface TaskFilters {
   statuses: string[];
   taskStates: string[];
   ownerIds: string[];
+  taskListIds: string[];
   priorities: number[];
   startFrom: string;
   startTo: string;
@@ -18,6 +19,7 @@ export const EMPTY_TASK_FILTERS: TaskFilters = {
   statuses: [],
   taskStates: [],
   ownerIds: [],
+  taskListIds: [],
   priorities: [],
   startFrom: '',
   startTo: '',
@@ -31,6 +33,7 @@ export function countActiveFilters(f: TaskFilters): number {
   if (f.statuses.length > 0) c += 1;
   if (f.taskStates.length > 0) c += 1;
   if (f.ownerIds.length > 0) c += 1;
+  if (f.taskListIds.length > 0) c += 1;
   if (f.priorities.length > 0) c += 1;
   if (f.startFrom || f.startTo) c += 1;
   if (f.dueFrom || f.dueTo) c += 1;
@@ -43,6 +46,7 @@ export function filtersToQueryString(f: TaskFilters): string {
   if (f.statuses.length > 0) params.set('statuses', f.statuses.join(','));
   if (f.taskStates.length > 0) params.set('taskStates', f.taskStates.join(','));
   if (f.ownerIds.length > 0) params.set('ownerIds', f.ownerIds.join(','));
+  if (f.taskListIds.length > 0) params.set('taskListIds', f.taskListIds.join(','));
   if (f.priorities.length > 0) params.set('priorities', f.priorities.join(','));
   if (f.startFrom) params.set('startFrom', f.startFrom);
   if (f.startTo) params.set('startTo', f.startTo);
@@ -55,6 +59,7 @@ interface FilterDrawerProps {
   open: boolean;
   initialFilters: TaskFilters;
   owners?: Array<{ userId: number; displayName: string }>;
+  taskLists?: Array<{ id: number; title: string; milestoneTitle?: string | null }>;
   onApply: (filters: TaskFilters) => void;
   onClose: () => void;
 }
@@ -70,6 +75,7 @@ export const FilterDrawer: React.FC<FilterDrawerProps> = ({
   open,
   initialFilters,
   owners,
+  taskLists,
   onApply,
   onClose,
 }) => {
@@ -323,6 +329,75 @@ export const FilterDrawer: React.FC<FilterDrawerProps> = ({
                           }
                         />
                         <span>{o.displayName}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {taskLists && showField('Task List') && (
+            <div className="py-3">
+              <button
+                type="button"
+                onClick={() => toggleSection('taskList')}
+                className="flex w-full items-center justify-between text-sm font-medium text-slate-800"
+              >
+                <span>
+                  Task List
+                  {draft.taskListIds.length > 0 && (
+                    <span className="ml-2 rounded-full bg-blue-100 px-1.5 py-0.5 text-[10px] font-bold text-blue-800">
+                      {draft.taskListIds.length}
+                    </span>
+                  )}
+                </span>
+                {expanded.taskList ? (
+                  <ChevronDown className="h-4 w-4 text-slate-400" />
+                ) : (
+                  <ChevronRight className="h-4 w-4 text-slate-400" />
+                )}
+              </button>
+              {expanded.taskList && (
+                <div className="mt-2 max-h-40 space-y-1.5 overflow-y-auto">
+                  <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={draft.taskListIds.includes('none')}
+                      onChange={() =>
+                        setDraft({
+                          ...draft,
+                          taskListIds: toggleItem(draft.taskListIds, 'none'),
+                        })
+                      }
+                    />
+                    <span>No Task List</span>
+                  </label>
+                  {taskLists.map((tl) => {
+                    const idStr = String(tl.id);
+                    return (
+                      <label
+                        key={tl.id}
+                        className="flex cursor-pointer items-center gap-2 text-xs text-slate-700"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={draft.taskListIds.includes(idStr)}
+                          onChange={() =>
+                            setDraft({
+                              ...draft,
+                              taskListIds: toggleItem(draft.taskListIds, idStr),
+                            })
+                          }
+                        />
+                        <span>
+                          {tl.title}
+                          {tl.milestoneTitle ? (
+                            <span className="ml-1 text-[10px] text-slate-400">
+                              ({tl.milestoneTitle})
+                            </span>
+                          ) : null}
+                        </span>
                       </label>
                     );
                   })}
