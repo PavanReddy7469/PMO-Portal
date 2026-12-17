@@ -643,3 +643,47 @@ Most important first.
 | No load testing | Behaviour beyond a small team is unknown | Test before widening use |
 | New search preference not reachable | Kanboard 1.2.53's optional all-fields search has no switch in the restyled user form | Add the checkbox to the form if wanted |
 | `README.md` out of date | It quotes old schema versions and an incomplete feature list | This document supersedes it; update or point to this |
+
+
+---
+
+## 16. SUPERBEE PMO v2 — Modern Full-Stack Rebuild (Updated Dec 17, 2026)
+
+SUPERBEE PROJECTS & TASKS v2 replaces the legacy PHP/Kanboard stack with a modern TypeScript monorepo (`apps/web`, `apps/api`, `packages/shared`) while preserving and refining every business rule.
+
+### 16.1 Architecture & Stack
+- **Frontend (`apps/web`):** React 19, TypeScript, Vite 6, Tailwind CSS v4, TanStack React Query, `@dnd-kit` (Kanban & List drag-and-drop), Socket.IO Client, unified `Plus Jakarta Sans` typography.
+- **Backend (`apps/api`):** NestJS, Prisma ORM, PostgreSQL 16, Redis + BullMQ (`09:15` / `16:15` IST digests, `08:30` IST daily reminders), Socket.IO (`BoardGateway` for live board updates and real-time user notifications).
+- **Shared (`packages/shared`):** Shared RBAC permission matrix (`canPerformAction`), enums (`AppRole`, `ProjectRole`, `AircraftType`, `TaskStatus`), and formatting helpers.
+- **Production Reverse Proxy (`Caddyfile`, `docker-compose.prod.yml`):** Caddy 2 with automatic HTTPS, gzip compression, and security headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`).
+
+### 16.2 Updated Functional & Business Rules (v2 Enhancements)
+1. **Project Types & Starter Templates:**
+   - Added **General Project (`GP`)** alongside `MC` (MultiCopter), `FW` (FixedWing), and `HI` (HybridAircraft), generating sequential codes (`GP01`, `GP02`, ...).
+   - Added **Starter Templates** on project creation (`UAV_FLIGHT`, `FIRMWARE_RELEASE`, `HARDWARE_SPRINT`) to auto-create starter Milestones and Task Lists.
+2. **Per-Assignee Priority Queues (Updated `BR-11`..`BR-14`):**
+   - Priority queues (`P1..PN`) are **scoped per assignee per project** (`projectId` + `assigneeId`, with `null` for unassigned).
+   - Creating, reprioritizing, reassigning, closing (`P0`), or reopening a task automatically repacks only the affected person's queue (`1..N` with zero duplicates) and **never shifts another person's priorities**.
+3. **Global Tasks Workspace (`/tasks`):**
+   - Displays **all tasks across all accessible projects** (not limited to tasks assigned to the current user).
+   - Includes Search, Project filter, Scope selector (`All Tasks`, `All Open`, `All Closed`, `Overdue`, `Assigned to Me`), Sort selector + clickable column headers (`Code`, `Project`, `Title`, `Owner`, `Priority`, `Status`, `Due Date`), full `FilterDrawer` (with all-user Owner filtering), **List | Board** toggle with drag-and-drop Kanban columns, and inline `TaskDrawer`.
+4. **Project Workspace (`/projects/:id`):**
+   - **7 Focused Tabs:** `Dashboard`, `Board`, `List`, `Gantt`, `Reports`, `Timesheets`, `Settings` (the standalone `Task Lists` tab was removed; Milestones & Task Lists are managed in **Settings**, and **Task List** filtering is available in the `FilterDrawer`).
+   - **List View:** Renders as a flat task table by default and automatically groups by Task List when a Task List filter is active. Includes multi-select **Bulk Actions** (Owner, Status, Priority, Task List) and expandable Subtasks.
+   - **Gantt View:** Scales (`Days`, `Weeks`, `Months`, `Quarters`, `Years`), Zoom `+`/`-`, *Fit to width*, *Today* & *Estimated completion* markers, dependency arrows (`FS`, `SS`, `FF`, `SF`), and drag-to-reschedule / edge-resize (`BR-05`, `BR-29`). *(Critical Path toggle was removed per PMO preference.)*
+   - **Reports View:** Displays submitted Completion Reports (`PENDING_REVIEW`, `APPROVED`, `REJECTED`), inline **Approve / Reject** buttons for authorized reviewers, *Awaiting Approved Completion Report* list, and **Export Executive Report (.md)**.
+   - **Settings Tab (PM / Team Lead / Admin):** Full project metadata editing (Name, Status, Visibility, Start/End Dates, Description, `BR-29`/`BR-14`/`BR-15` toggles) plus **Milestones & Task Lists** creation, Mark Reached, and deletion.
+5. **Task Detail Drawer (`?task=:id`):**
+   - **Subtasks:** Full edit form with **Title**, **Description**, **Status** (`To Do`, `In Progress`, `Done`), **Assignee**, **Start Date**, and **Due Date**, plus clean status pills.
+   - **Comments:** Real-time `@mention` autocomplete dropdown (opening downward) that notifies mentioned teammates directly.
+6. **Global Navigation, Filtering & UX Polish:**
+   - **Command Palette (`Ctrl+K` / `Cmd+K`):** Instant keyboard search & navigation to tasks, projects, and pages.
+   - **Zoho-Style Filter Drawer:** Includes `Task List` multi-select (`No Task List` + project lists) and **Saved Filter Presets** (built-in quick chips + custom presets in `localStorage`).
+   - **People & Roles (`/people`):** Displays both **Application Roles (Portal-Wide)** (`Administrator`, `Manager`, `User`) and **Project Roles (Per-Project)** (`Project Manager`, `Team Lead`, `Engineer`, `Viewer`) explanation cards alongside clickable project role chips.
+   - **Calendar (`/calendar`):** Highlights *Today*, includes a **Today** jump button, and color-codes tasks by status.
+   - **UI Consistency:** Uniform `h-9` toolbar controls, consistent `Plus Jakarta Sans` typography, human-readable labels (all internal `BR-xx` / `PMO-xxx` codes removed from user-facing UI), and backdrop-click + `Escape` dismissal across all modals, drawers, and popovers.
+7. **Real-Time Notifications & Preferences:**
+   - `BoardGateway` emits `notification:new` to `user:${userId}` rooms on task/subtask assignment, status change, comments/`@mentions`, completion report submission/approval/rejection, timesheet submission/review, and project membership/role changes.
+   - `AppShell` updates the Bell Notification Inbox instantaneously and shows live toast popups; users can configure delivery mode (`EMAIL`, `WEB`, `DIGEST`) via the **Notification Preferences** modal (`GET`/`PATCH /api/auth/preferences`).
+8. **Security Hardening:**
+   - Helmet CSP & `X-Frame-Options: DENY`, `trust proxy` enabled for reverse-proxy deployments, CSRF origin guard allowing configured `APP_URL`, same-forwarded-host, and non-production `*.trycloudflare.com` preview tunnels, strict `ValidationPipe` (`whitelist` + `forbidNonWhitelisted`), SVG/HTML upload blocking, path-traversal download protection, and `nodemailer` upgraded to `^10.6.x`.
