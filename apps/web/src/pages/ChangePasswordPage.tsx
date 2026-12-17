@@ -47,7 +47,7 @@ export const ChangePasswordPage: React.FC<ChangePasswordPageProps> = ({
     <div className="flex min-h-screen items-center justify-center bg-slate-100 px-4">
       <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 shadow-lg">
         <div className="mb-2 inline-block rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-800">
-          Password Change Required (BR-36)
+          Password Change Required
         </div>
         <h1 className="text-xl font-bold text-[#1d153d]">
           Set your own password

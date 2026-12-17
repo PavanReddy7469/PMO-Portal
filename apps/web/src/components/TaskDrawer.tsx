@@ -255,14 +255,14 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({
                 await navigator.clipboard?.writeText(url).catch(() => {});
                 notify('Task link copied!');
               }}
-              title="Copy share link (PMO-006)"
+              title="Copy share link"
               className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-100"
             >
               <Link2 className="h-4 w-4" />
             </button>
             <button
               onClick={() => duplicateMutation.mutate()}
-              title="Duplicate task (BR-06)"
+              title="Duplicate task"
               className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-100"
             >
               <Copy className="h-4 w-4" />
@@ -428,7 +428,7 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({
                       </select>
                     </div>
                     <div>
-                      <label className="mb-1 block text-xs font-semibold text-slate-600">Task List (BR-08)</label>
+                      <label className="mb-1 block text-xs font-semibold text-slate-600">Task List</label>
                       <select
                         value={editTaskListId}
                         onChange={(e) => setEditTaskListId(e.target.value)}
@@ -442,7 +442,7 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({
                     </div>
                     <div>
                       <div className="mb-1 flex items-center justify-between text-xs font-semibold text-slate-600">
-                        <span>Start Date (BR-05)</span>
+                        <span>Start Date</span>
                         {editStartDate && (
                           <button type="button" onClick={() => setEditStartDate('')} className="text-blue-600 hover:underline">Clear</button>
                         )}
@@ -456,7 +456,7 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({
                     </div>
                     <div>
                       <div className="mb-1 flex items-center justify-between text-xs font-semibold text-slate-600">
-                        <span>Due Date (BR-05)</span>
+                        <span>Due Date</span>
                         {editDueDate && (
                           <button type="button" onClick={() => setEditDueDate('')} className="text-blue-600 hover:underline">Clear</button>
                         )}
@@ -471,7 +471,7 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-slate-600">
-                      Description (paste or drop images to upload — PMO-028)
+                      Description (paste or drop images to upload)
                     </label>
                     <textarea
                       rows={3}
@@ -878,7 +878,7 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({
             <div className="space-y-4">
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-600">
-                  Upload Attachment (SVG/HTML refused per BR-40)
+                  Upload Attachment (SVG/HTML blocked for security)
                 </label>
                 <input
                   type="file"
@@ -964,7 +964,7 @@ export const TaskDrawer: React.FC<TaskDrawerProps> = ({
                 className="space-y-3 rounded-xl bg-slate-50 p-4"
               >
                 <div className="text-xs font-bold uppercase text-slate-600">
-                  Submit Completion Report (BR-18..21)
+                  Submit Completion Report
                 </div>
                 <input
                   required

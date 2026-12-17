@@ -1111,7 +1111,7 @@ const ManagerTimesheetApprovals: React.FC<{ projectId: number }> = ({ projectId 
   return (
     <div className="mt-6 border-t border-slate-200 pt-4">
       <h4 className="mb-2 text-xs font-bold uppercase text-[#1d153d]">
-        Pending Timesheet Approvals (BR-34)
+        Pending Timesheet Approvals
       </h4>
       <div className="space-y-2 text-sm">
         {pending.map((s) => (
@@ -1285,7 +1285,7 @@ const ProjectSettingsTab: React.FC<{ project: any }> = ({ project }) => {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <div>
           <label className="mb-1 block text-xs font-semibold text-slate-600">
-            Start Date (BR-05)
+            Start Date
           </label>
           <input
             type="date"
@@ -1296,7 +1296,7 @@ const ProjectSettingsTab: React.FC<{ project: any }> = ({ project }) => {
         </div>
         <div>
           <label className="mb-1 block text-xs font-semibold text-slate-600">
-            End Date (BR-05)
+            End Date
           </label>
           <input
             type="date"
@@ -1342,7 +1342,7 @@ const ProjectSettingsTab: React.FC<{ project: any }> = ({ project }) => {
             checked={autoReschedule}
             onChange={(e) => setAutoReschedule(e.target.checked)}
           />
-          Enable Automatic Dependency Rescheduling (BR-29)
+          Enable Automatic Dependency Rescheduling
         </label>
         <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
           <input
@@ -1350,12 +1350,12 @@ const ProjectSettingsTab: React.FC<{ project: any }> = ({ project }) => {
             checked={autoRenumberPriority}
             onChange={(e) => setAutoRenumberPriority(e.target.checked)}
           />
-          Keep Priority Queue Gap-Free on Changes (BR-14)
+          Keep Priority Queue Gap-Free on Changes
         </label>
 
         <div className="flex flex-wrap items-center gap-4 pt-1">
           <label className="text-xs font-semibold text-slate-600">
-            Flag Overdue After (Days, BR-15):
+            Flag Overdue After (Days):
             <input
               type="number"
               min={1}
@@ -1908,7 +1908,7 @@ const GroupedTaskList: React.FC<{
                                         [t.id]: !prev[t.id],
                                       }));
                                     }}
-                                    title="Toggle subtasks (PMO-019)"
+                                    title="Toggle subtasks"
                                     className="rounded px-1 text-slate-500 hover:bg-slate-200"
                                   >
                                     {isExpanded ? '▾' : '▸'}

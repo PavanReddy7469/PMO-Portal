@@ -618,7 +618,7 @@ export const ProjectGantt: React.FC<{
                               deltaDays: 0,
                             });
                           }}
-                          title="Drag horizontally to reschedule, or drag edges to resize (BR-05 & BR-29)"
+                          title="Drag horizontally to reschedule, or drag edges to resize"
                           className={`group relative mt-0.5 flex h-6 cursor-grab items-center overflow-hidden rounded border px-2 text-[11px] font-semibold shadow-xs active:cursor-grabbing ${barColor}`}
                         >
                           {/* Left resize handle */}

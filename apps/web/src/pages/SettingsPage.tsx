@@ -84,7 +84,7 @@ export const SettingsPage: React.FC = () => {
       {/* Create User (BR-35) */}
       <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
         <h2 className="mb-3 text-sm font-bold uppercase tracking-wider text-[#1d153d]">
-          Create User (Forces password change on first login — BR-35)
+          Create User (Forces password change on first login)
         </h2>
         <form
           onSubmit={(e) => {

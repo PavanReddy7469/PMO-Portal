@@ -378,7 +378,7 @@ export const ProjectsPage: React.FC<{ user: AuthUser }> = ({ user }) => {
 
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Project Type * (BR-01)
+                  Project Type *
                 </label>
                 <select
                   value={projectType}

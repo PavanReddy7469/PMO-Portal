@@ -36,7 +36,7 @@ export const SearchPage: React.FC = () => {
         </div>
         <div>
           <label className="mb-1 block text-xs font-semibold text-slate-600">
-            Due From (BR-44)
+            Due From
           </label>
           <input
             type="date"
@@ -47,7 +47,7 @@ export const SearchPage: React.FC = () => {
         </div>
         <div>
           <label className="mb-1 block text-xs font-semibold text-slate-600">
-            Due To (BR-44)
+            Due To
           </label>
           <input
             type="date"
