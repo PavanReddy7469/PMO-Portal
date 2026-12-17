@@ -43,7 +43,50 @@ export const PeoplePage: React.FC = () => {
 
   return (
     <div className="space-y-5">
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="space-y-2">
+        <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+          Application Roles (Portal-Wide)
+        </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          {[
+            {
+              role: 'Administrator',
+              badge: 'bg-indigo-100 text-[#1d153d] border-indigo-300',
+              desc: 'Full system access — manages users, password resets, API tokens, audit logs, and has full control across all projects.',
+            },
+            {
+              role: 'Manager',
+              badge: 'bg-amber-100 text-amber-900 border-amber-300',
+              desc: 'Can create new projects and lead or manage projects they are assigned to.',
+            },
+            {
+              role: 'User',
+              badge: 'bg-slate-100 text-slate-700 border-slate-300',
+              desc: 'Standard team account — accesses assigned or shared projects according to their per-project role.',
+            },
+          ].map((item) => (
+            <div
+              key={item.role}
+              className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
+            >
+              <span
+                className={`inline-block rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${item.badge}`}
+              >
+                {item.role}
+              </span>
+              <p className="mt-2 text-xs leading-relaxed text-slate-600">
+                {item.desc}
+              </p>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="space-y-2">
+        <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+          Project Roles (Per-Project)
+        </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {[
           {
             role: 'Project Manager',
@@ -80,6 +123,7 @@ export const PeoplePage: React.FC = () => {
             </p>
           </div>
         ))}
+        </div>
       </div>
 
       <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
