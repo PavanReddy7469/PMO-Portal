@@ -166,16 +166,20 @@ test.describe('SUPERBEE PMO v2 — Acceptance Checklist E2E', () => {
     ).toBeVisible();
     await page.keyboard.press('Escape');
 
-    // Open first seeded project -> first task -> Subtasks edit & Comments @mention dropdown
+    // Create a fresh open task in the first project -> Subtasks edit & Comments @mention dropdown
     const projects = await (await page.request.get('/api/projects')).json();
     const projectId = projects[0].id;
-    const tasksData = await (
-      await page.request.get(`/api/projects/${projectId}/tasks`)
+    const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+    const createdTask = await (
+      await page.request.post(`/api/projects/${projectId}/tasks`, {
+        headers: { Origin: 'http://localhost:5173' },
+        data: {
+          title: `E2E Subtask & Mention ${Date.now()}`,
+          dueDate: tomorrow,
+        },
+      })
     ).json();
-    const firstTaskId = Array.isArray(tasksData)
-      ? tasksData[0]?.id
-      : tasksData?.items?.[0]?.id;
-    await page.goto(`/projects/${projectId}?task=${firstTaskId}`);
+    await page.goto(`/projects/${projectId}?task=${createdTask.id}`);
     await page.getByRole('button', { name: /^Subtasks/ }).click();
     if ((await page.getByTitle('Edit subtask').count()) === 0) {
       await page.getByPlaceholder('Add a subtask...').fill('E2E Subtask');
