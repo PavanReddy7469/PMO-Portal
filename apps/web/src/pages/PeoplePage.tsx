@@ -6,9 +6,9 @@ import { apiFetch } from '../lib/api';
 interface PersonRow {
   id: number;
   displayName: string;
-  email: string;
-  appRole: string;
-  isActive: boolean;
+  email: string | null;
+  appRole: string | null;
+  isActive: boolean | null;
   projects: Array<{
     projectId: number;
     code: string;
@@ -141,15 +141,15 @@ export const PeoplePage: React.FC = () => {
               <tr key={person.id}>
                 <td className="px-4 py-3 font-semibold text-slate-900">
                   {person.displayName}
-                  {!person.isActive && (
+                  {person.isActive === false && (
                     <span className="ml-2 rounded bg-red-100 px-1.5 py-0.5 text-[10px] text-red-700">
                       Inactive
                     </span>
                   )}
                 </td>
-                <td className="px-4 py-3 text-slate-600">{person.email}</td>
+                <td className="px-4 py-3 text-slate-600">{person.email || '—'}</td>
                 <td className="px-4 py-3 text-xs font-semibold capitalize text-[#1d153d]">
-                  {person.appRole.toLowerCase()}
+                  {person.appRole ? person.appRole.toLowerCase() : '—'}
                 </td>
                 <td className="px-4 py-3">
                   <div className="flex flex-wrap gap-1.5">

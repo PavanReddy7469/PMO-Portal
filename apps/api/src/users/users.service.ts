@@ -271,13 +271,13 @@ export class UsersService {
 
       return {
         id: u.id,
-        username: canSeeDetails ? u.username : '',
-        email: canSeeDetails ? u.email : '',
+        username: canSeeDetails ? u.username : null,
+        email: canSeeDetails ? u.email : null,
         name: u.name,
         employeeId: u.employeeId,
         displayName: formatUserDisplayName(u.name, u.employeeId),
-        appRole: canSeeDetails ? u.appRole : AppRole.USER,
-        isActive: canSeeDetails ? u.isActive : true,
+        appRole: canSeeDetails ? u.appRole : null,
+        isActive: canSeeDetails ? u.isActive : null,
         mustChangePassword: isAdmin ? u.mustChangePassword : false,
         notificationPreference:
           isAdmin || u.id === viewer.id ? u.notificationPreference : 'EMAIL',

@@ -24,7 +24,6 @@ const ALLOWED_UPLOAD_EXTENSIONS = new Set([
   'webp',
   'gif',
   'pdf',
-  'txt',
   'csv',
   'md',
   'doc',
@@ -73,13 +72,12 @@ export function assertAllowedUploadFilename(filename: string): string {
 
 export function detectSafeMimeType(ext: string, buffer?: Buffer): string {
   if (buffer && buffer.length >= 4) {
-    // Reject SVG/HTML/XML markup disguised with a safe extension
-    const head = buffer.subarray(0, 512).toString('utf8').trimStart().toLowerCase();
+    // Reject SVG/HTML/XML/JS markup disguised with a safe extension
+    const head = buffer.subarray(0, 4096).toString('utf8').trimStart().toLowerCase();
     if (
-      head.startsWith('<svg') ||
-      head.startsWith('<!doctype html') ||
-      head.startsWith('<html') ||
-      head.includes('<script')
+      /<(svg|html|head|body|script|iframe|object|embed)\b/.test(head) ||
+      head.includes('<!doctype html') ||
+      /\bon(load|error|click)\s*=/.test(head)
     ) {
       throw new BadRequestException(
         'Markup or script content inside an uploaded file is refused (BR-40).',

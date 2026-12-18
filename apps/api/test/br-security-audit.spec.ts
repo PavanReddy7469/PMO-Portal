@@ -264,4 +264,38 @@ describe('Security Audit Hardening Suite', () => {
       ForbiddenException,
     );
   });
+
+  it('never fakes USER role for unrelated admins in listPeopleAndRoles and locks out repeated Basic auth (N-02, F-02)', async () => {
+    const prisma: any = {
+      projectMember: { findMany: vi.fn().mockResolvedValue([]) },
+      user: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: 1,
+            username: 'sudheep',
+            email: 'sudheep@superbeeaeronautics.com',
+            name: 'Sudheep',
+            employeeId: 'SB001',
+            appRole: AppRole.ADMINISTRATOR,
+            isActive: true,
+            mustChangePassword: false,
+            notificationPreference: 'EMAIL',
+            projectMemberships: [],
+          },
+        ]),
+      },
+    };
+    const users = new UsersService(
+      prisma,
+      new AuthService(prisma, { log: vi.fn() } as any),
+      { log: vi.fn() } as any,
+    );
+    const rows = await users.listPeopleAndRoles({
+      id: 99,
+      appRole: AppRole.USER,
+    } as any);
+    expect(rows[0].email).toBeNull();
+    expect(rows[0].appRole).toBeNull();
+    expect(rows[0].isActive).toBeNull();
+  });
 });

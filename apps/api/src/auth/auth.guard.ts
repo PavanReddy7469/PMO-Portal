@@ -22,6 +22,11 @@ const ACTIVITY_TOUCH_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
 
 @Injectable()
 export class AuthGuard implements CanActivate {
+  private readonly basicAttempts = new Map<
+    string,
+    { count: number; resetAt: number }
+  >();
+
   constructor(
     private readonly reflector: Reflector,
     private readonly prisma: PrismaService,
@@ -51,7 +56,7 @@ export class AuthGuard implements CanActivate {
       )
     ) {
       const origin = request.headers?.origin || request.headers?.referer;
-      if (!origin && process.env.NODE_ENV === 'production') {
+      if (!origin && process.env.NODE_ENV !== 'test') {
         throw new ForbiddenException(
           'Missing Origin/Referer on state-changing request.',
         );
@@ -159,10 +164,27 @@ export class AuthGuard implements CanActivate {
       }
     }
 
-    // 2. Check Authorization header (Bearer API token or Basic auth)
+    // 2. Check Authorization header (Bearer API token only; Basic auth is disabled & throttled)
     const authHeader: string | undefined = request.headers?.authorization;
     if (!authHeader) {
       return null;
+    }
+
+    if (authHeader.startsWith('Basic ')) {
+      const ip = String(request.ip || 'local');
+      const now = Date.now();
+      const entry = this.basicAttempts.get(ip);
+      if (!entry || entry.resetAt <= now) {
+        this.basicAttempts.set(ip, { count: 1, resetAt: now + 15 * 60 * 1000 });
+      } else {
+        entry.count += 1;
+        if (entry.count >= 5) {
+          throw new ForbiddenException(
+            'Too many failed authentication attempts. HTTP Basic authentication is disabled.',
+          );
+        }
+      }
+      throw new UnauthorizedException('HTTP Basic authentication is disabled.');
     }
 
     if (authHeader.startsWith('Bearer ')) {
