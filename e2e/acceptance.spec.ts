@@ -166,8 +166,16 @@ test.describe('SUPERBEE PMO v2 — Acceptance Checklist E2E', () => {
     ).toBeVisible();
     await page.keyboard.press('Escape');
 
-    // Open Task 1 -> Subtasks edit & Comments @mention dropdown
-    await page.goto('/projects/1?task=1');
+    // Open first seeded project -> first task -> Subtasks edit & Comments @mention dropdown
+    const projects = await (await page.request.get('/api/projects')).json();
+    const projectId = projects[0].id;
+    const tasksData = await (
+      await page.request.get(`/api/projects/${projectId}/tasks`)
+    ).json();
+    const firstTaskId = Array.isArray(tasksData)
+      ? tasksData[0]?.id
+      : tasksData?.items?.[0]?.id;
+    await page.goto(`/projects/${projectId}?task=${firstTaskId}`);
     await page.getByRole('button', { name: /^Subtasks/ }).click();
     if ((await page.getByTitle('Edit subtask').count()) === 0) {
       await page.getByPlaceholder('Add a subtask...').fill('E2E Subtask');

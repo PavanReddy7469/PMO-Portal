@@ -50,6 +50,7 @@ test.describe('Security Audit Remediation E2E (F-01 .. F-16)', () => {
     const createTaskRes = await page.request.post(
       `/api/projects/${projectId}/tasks`,
       {
+        headers: { Origin: 'http://localhost:5173' },
         data: {
           title: `E2E Upload Security Check ${Date.now()}`,
           dueDate: tomorrow,
@@ -61,6 +62,7 @@ test.describe('Security Audit Remediation E2E (F-01 .. F-16)', () => {
     const taskId = createdTask.id;
 
     const dotSvgRes = await page.request.post(`/api/tasks/${taskId}/files`, {
+      headers: { Origin: 'http://localhost:5173' },
       multipart: {
         file: {
           name: 'evil.svg.',
@@ -72,6 +74,7 @@ test.describe('Security Audit Remediation E2E (F-01 .. F-16)', () => {
     expect(dotSvgRes.status()).toBe(400);
 
     const fakePngRes = await page.request.post(`/api/tasks/${taskId}/files`, {
+      headers: { Origin: 'http://localhost:5173' },
       multipart: {
         file: {
           name: 'disguised.png',
@@ -97,6 +100,7 @@ test.describe('Security Audit Remediation E2E (F-01 .. F-16)', () => {
 
     // F-08: Create READ_ONLY API token from session
     const tokenRes = await page.request.post('/api/auth/tokens', {
+      headers: { Origin: 'http://localhost:5173' },
       data: { name: 'E2E ReadOnly Token', scope: 'READ_ONLY' },
     });
     expect(tokenRes.status()).toBe(201);
@@ -116,7 +120,12 @@ test.describe('Security Audit Remediation E2E (F-01 .. F-16)', () => {
     });
     expect(writeRes.status()).toBe(403);
 
-    // F-14: Foreign Origin rejected on cookie-authenticated POST
+    // F-14: Missing Origin AND Foreign Origin rejected on cookie-authenticated POST
+    const noOriginRes = await page.request.post('/api/projects', {
+      data: { name: 'Missing Origin CSRF Test', projectType: 'GP' },
+    });
+    expect(noOriginRes.status()).toBe(403);
+
     const csrfRes = await page.request.post('/api/projects', {
       headers: { Origin: 'https://evil.attacker.example' },
       data: { name: 'CSRF Test', projectType: 'GP' },
@@ -129,6 +138,7 @@ test.describe('Security Audit Remediation E2E (F-01 .. F-16)', () => {
     const me = await (await page.request.get('/api/auth/me')).json();
 
     const selfDeactivate = await page.request.patch(`/api/users/${me.id}`, {
+      headers: { Origin: 'http://localhost:5173' },
       data: { isActive: false },
     });
     expect(selfDeactivate.status()).toBe(400);
@@ -147,6 +157,7 @@ test.describe('Security Audit Remediation E2E (F-01 .. F-16)', () => {
 
     // F-16: Arbitrary ownerId: 1 is ignored for non-admin/non-manager
     const projRes = await page.request.post('/api/projects', {
+      headers: { Origin: 'http://localhost:5173' },
       data: {
         name: `E2E Owner Guard ${Date.now()}`,
         projectType: 'GP',
