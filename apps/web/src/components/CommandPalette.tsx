@@ -35,13 +35,19 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     }
   }, [open]);
 
-  const { data: searchRes } = useQuery({
+  const { data: searchTasks = [] } = useQuery({
     queryKey: ['cmd-search', query],
     queryFn: () =>
-      apiFetch<{ projects: any[]; tasks: any[] }>(
+      apiFetch<any[]>(
         `/search?q=${encodeURIComponent(query.trim())}`,
       ),
     enabled: open && query.trim().length >= 2,
+  });
+
+  const { data: allProjects = [] } = useQuery({
+    queryKey: ['projects', 'all'],
+    queryFn: () => apiFetch<any[]>('/projects?filter=all'),
+    enabled: open,
   });
 
   const navItems = useMemo(() => {
@@ -61,20 +67,28 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   const flatItems = useMemo(() => {
     const list: Array<{ id: string; label: string; sub?: string; to: string; kind: string }> = [];
-    for (const p of searchRes?.projects ?? []) {
-      list.push({
-        id: `proj-${p.id}`,
-        label: `${p.code} — ${p.name}`,
-        sub: 'Project',
-        to: `/projects/${p.id}`,
-        kind: 'project',
-      });
+    const q = query.trim().toLowerCase();
+    if (q.length >= 1) {
+      for (const p of allProjects) {
+        if (
+          p.name?.toLowerCase().includes(q) ||
+          p.code?.toLowerCase().includes(q)
+        ) {
+          list.push({
+            id: `proj-${p.id}`,
+            label: `${p.code} — ${p.name}`,
+            sub: 'Project',
+            to: `/projects/${p.id}`,
+            kind: 'project',
+          });
+        }
+      }
     }
-    for (const t of (searchRes?.tasks ?? []).slice(0, 8)) {
+    for (const t of searchTasks.slice(0, 8)) {
       list.push({
         id: `task-${t.id}`,
         label: `${t.code} — ${t.title}`,
-        sub: `${t.project?.name ?? 'Project'} · ${t.status.replace(/_/g, ' ')}`,
+        sub: `${t.project?.name ?? t.project?.code ?? 'Project'} · ${t.status.replace(/_/g, ' ')}`,
         to: `/projects/${t.projectId}?task=${t.id}`,
         kind: 'task',
       });
@@ -89,7 +103,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       });
     }
     return list;
-  }, [searchRes, navItems]);
+  }, [searchTasks, allProjects, query, navItems]);
 
   useEffect(() => {
     setActiveIdx(0);

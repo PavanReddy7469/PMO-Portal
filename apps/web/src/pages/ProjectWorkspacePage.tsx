@@ -118,7 +118,11 @@ export const ProjectWorkspacePage: React.FC = () => {
     queryFn: () => apiFetch<AuthUser>('/auth/me'),
   });
 
-  const { data: project } = useQuery({
+  const {
+    data: project,
+    isLoading: projectLoading,
+    isError: projectError,
+  } = useQuery({
     queryKey: ['project', pid],
     queryFn: () => apiFetch<any>(`/projects/${pid}`),
     enabled: !Number.isNaN(pid),
@@ -260,6 +264,28 @@ export const ProjectWorkspacePage: React.FC = () => {
       moveMutation.mutate({ taskId, status: targetStatus });
     }
   };
+
+  if (projectLoading) {
+    return (
+      <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
+        Loading project workspace...
+      </div>
+    );
+  }
+
+  if (projectError || !project) {
+    return (
+      <div className="rounded-xl border border-red-200 bg-red-50 p-8 text-center text-sm text-red-700">
+        <p>Project not found or you do not have access.</p>
+        <Link
+          to="/projects"
+          className="mt-3 inline-flex items-center rounded-lg bg-[#1d153d] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#2b2057]"
+        >
+          Back to Projects
+        </Link>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4">

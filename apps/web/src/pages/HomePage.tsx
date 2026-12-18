@@ -34,7 +34,7 @@ function formatShortDate(iso: string): string {
 export const HomePage: React.FC = () => {
   const [selectedProjectId, setSelectedProjectId] = useState<string>('');
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['home-dashboard', selectedProjectId],
     queryFn: () =>
       apiFetch<any>(
@@ -42,10 +42,25 @@ export const HomePage: React.FC = () => {
       ),
   });
 
-  if (isLoading || !data) {
+  if (isLoading) {
     return (
       <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
         Loading dashboard...
+      </div>
+    );
+  }
+
+  if (isError || !data) {
+    return (
+      <div className="rounded-xl border border-red-200 bg-red-50 p-8 text-center text-sm text-red-700">
+        <p>Unable to load dashboard analytics right now.</p>
+        <button
+          type="button"
+          onClick={() => refetch()}
+          className="mt-3 rounded-lg bg-[#1d153d] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#2b2057]"
+        >
+          Retry
+        </button>
       </div>
     );
   }
@@ -81,7 +96,7 @@ export const HomePage: React.FC = () => {
           <select
             value={selectedProjectId}
             onChange={(e) => setSelectedProjectId(e.target.value)}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-800"
+            className="h-9 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-800"
           >
             <option value="">★ All Projects (Whole Portfolio)</option>
             {(data.allProjects ?? []).map((p: any) => (
@@ -192,6 +207,20 @@ export const HomePage: React.FC = () => {
       </div>
 
       {/* Bottom 2-column Per-Project Task Cards */}
+      {(data.projectCards ?? []).length === 0 ? (
+        <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center">
+          <p className="text-sm font-semibold text-slate-700">No active projects yet</p>
+          <p className="mt-1 text-xs text-slate-500">
+            Create your first project to start tracking tasks, milestones, and deliverables.
+          </p>
+          <Link
+            to="/projects"
+            className="mt-3 inline-flex items-center rounded-lg bg-[#1d153d] px-4 py-2 text-xs font-semibold text-white hover:bg-[#2b2057]"
+          >
+            Go to Projects
+          </Link>
+        </div>
+      ) : (
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         {(data.projectCards ?? []).map((card: any) => (
           <div
@@ -281,6 +310,7 @@ export const HomePage: React.FC = () => {
           </div>
         ))}
       </div>
+      )}
     </div>
   );
 };

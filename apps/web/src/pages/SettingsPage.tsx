@@ -173,7 +173,9 @@ export const SettingsPage: React.FC = () => {
                       {u.displayName}
                       <div className="text-xs text-slate-400">{u.email}</div>
                     </td>
-                    <td className="px-3 py-2 text-xs font-semibold">{u.appRole}</td>
+                    <td className="px-3 py-2 text-xs font-semibold capitalize text-[#1d153d]">
+                      {u.appRole.toLowerCase()}
+                    </td>
                     <td className="px-3 py-2 text-xs">
                       {u.isActive ? (
                         <span className="rounded bg-emerald-100 px-2 py-0.5 text-emerald-800">Active</span>
@@ -323,30 +325,36 @@ export const SettingsPage: React.FC = () => {
             value={tokenName}
             onChange={(e) => setTokenName(e.target.value)}
             placeholder="Token name (e.g. CI Script)"
-            className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
+            className="h-9 flex-1 rounded-lg border border-slate-300 px-3 text-xs"
           />
           <button
             type="submit"
-            className="rounded-lg bg-[#1d153d] px-4 py-1.5 text-xs font-semibold text-white"
+            className="h-9 rounded-lg bg-[#1d153d] px-4 text-xs font-semibold text-white hover:bg-[#2b2057]"
           >
             Generate Token
           </button>
         </form>
         <div className="divide-y divide-slate-100 text-sm">
-          {tokens.map((t) => (
-            <div key={t.id} className="flex items-center justify-between py-2">
-              <span className="font-medium">{t.name}</span>
-              <button
-                onClick={async () => {
-                  await apiFetch(`/auth/tokens/${t.id}`, { method: 'DELETE' });
-                  qc.invalidateQueries({ queryKey: ['api-tokens'] });
-                }}
-                className="text-xs text-red-600 hover:underline"
-              >
-                Revoke
-              </button>
+          {tokens.length === 0 ? (
+            <div className="py-4 text-center text-xs text-slate-500">
+              No API tokens created yet.
             </div>
-          ))}
+          ) : (
+            tokens.map((t) => (
+              <div key={t.id} className="flex items-center justify-between py-2">
+                <span className="font-medium">{t.name}</span>
+                <button
+                  onClick={async () => {
+                    await apiFetch(`/auth/tokens/${t.id}`, { method: 'DELETE' });
+                    qc.invalidateQueries({ queryKey: ['api-tokens'] });
+                  }}
+                  className="text-xs text-red-600 hover:underline"
+                >
+                  Revoke
+                </button>
+              </div>
+            ))
+          )}
         </div>
       </div>
 
@@ -356,19 +364,25 @@ export const SettingsPage: React.FC = () => {
           Audit Log (Recent 100 Actions)
         </h2>
         <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 text-xs">
-          {logs.map((l) => (
-            <div key={l.id} className="flex items-center justify-between py-2">
-              <div>
-                <span className="font-semibold text-[#1d153d]">{l.action}</span>{' '}
-                <span className="text-slate-600">
-                  by {l.actor?.name ?? 'System'} on {l.entityType} #{l.entityId}
+          {logs.length === 0 ? (
+            <div className="py-4 text-center text-xs text-slate-500">
+              No audit log entries yet.
+            </div>
+          ) : (
+            logs.map((l) => (
+              <div key={l.id} className="flex items-center justify-between py-2">
+                <div>
+                  <span className="font-semibold text-[#1d153d]">{l.action}</span>{' '}
+                  <span className="text-slate-600">
+                    by {l.actor?.name ?? 'System'} on {l.entityType} #{l.entityId}
+                  </span>
+                </div>
+                <span className="text-slate-400">
+                  {new Date(l.createdAt).toLocaleString()}
                 </span>
               </div>
-              <span className="text-slate-400">
-                {new Date(l.createdAt).toLocaleString()}
-              </span>
-            </div>
-          ))}
+            ))
+          )}
         </div>
       </div>
     </div>
