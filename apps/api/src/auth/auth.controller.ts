@@ -13,7 +13,7 @@ import {
   Req,
   Res,
 } from '@nestjs/common';
-import { NotificationPreference } from '@prisma/client';
+import { ApiTokenScope, NotificationPreference } from '@prisma/client';
 import {
   IsEnum,
   IsNotEmpty,
@@ -40,6 +40,16 @@ class LoginDto {
   @IsString()
   @IsNotEmpty()
   password!: string;
+
+  @IsOptional()
+  @IsString()
+  totpCode?: string;
+}
+
+class TotpCodeDto {
+  @IsString()
+  @IsNotEmpty()
+  totpCode!: string;
 }
 
 class ChangePasswordDto {
@@ -56,6 +66,10 @@ class CreateTokenDto {
   @IsString()
   @IsNotEmpty()
   name!: string;
+
+  @IsOptional()
+  @IsEnum(ApiTokenScope)
+  scope?: ApiTokenScope;
 }
 
 class UpdatePreferencesDto {
@@ -81,6 +95,7 @@ export class AuthController {
       dto.password,
       req.headers['user-agent'],
       req.ip,
+      dto.totpCode,
     );
 
     res.cookie(SESSION_COOKIE_NAME, result.sessionToken, {
@@ -98,11 +113,12 @@ export class AuthController {
   @Post('logout')
   @HttpCode(HttpStatus.OK)
   async logout(
+    @CurrentUser() user: AuthenticatedUser,
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
     const token = req.cookies?.[SESSION_COOKIE_NAME];
-    await this.authService.logout(token);
+    await this.authService.logout(token, user?.id);
     res.clearCookie(SESSION_COOKIE_NAME, { path: '/' });
     return { ok: true };
   }
@@ -122,12 +138,76 @@ export class AuthController {
   async changePassword(
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: ChangePasswordDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
   ) {
-    return this.authService.changePassword(
+    const result = await this.authService.changePassword(
       user.id,
       dto.currentPassword,
       dto.newPassword,
+      req.headers['user-agent'],
+      req.ip,
     );
+    res.cookie(SESSION_COOKIE_NAME, result.sessionToken, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: process.env.NODE_ENV === 'production',
+      expires: result.expiresAt,
+      path: '/',
+    });
+    return { ok: true };
+  }
+
+  @Post('2fa/setup')
+  setupTwoFactor(@CurrentUser() user: AuthenticatedUser) {
+    return this.authService.setupTwoFactor(user.id);
+  }
+
+  @Post('2fa/enable')
+  @HttpCode(HttpStatus.OK)
+  enableTwoFactor(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: TotpCodeDto,
+  ) {
+    return this.authService.enableTwoFactor(user.id, dto.totpCode);
+  }
+
+  @Post('2fa/disable')
+  @HttpCode(HttpStatus.OK)
+  disableTwoFactor(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: TotpCodeDto,
+  ) {
+    return this.authService.disableTwoFactor(user.id, dto.totpCode);
+  }
+
+  @Get('sessions')
+  listSessions(
+    @CurrentUser() user: AuthenticatedUser,
+    @Req() req: Request,
+  ) {
+    return this.authService.listSessions(
+      user.id,
+      req.cookies?.[SESSION_COOKIE_NAME],
+    );
+  }
+
+  @Delete('sessions/:id')
+  revokeSession(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') sessionId: string,
+  ) {
+    return this.authService.revokeSession(user.id, sessionId);
+  }
+
+  @Delete('sessions')
+  async revokeAllSessions(
+    @CurrentUser() user: AuthenticatedUser,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    await this.authService.revokeAllSessions(user.id);
+    res.clearCookie(SESSION_COOKIE_NAME, { path: '/' });
+    return { ok: true };
   }
 
   @Get('tokens')
@@ -145,7 +225,7 @@ export class AuthController {
         'API tokens can only be created from an interactive session.',
       );
     }
-    return this.authService.createApiToken(user.id, dto.name);
+    return this.authService.createApiToken(user.id, dto.name, dto.scope);
   }
 
   @Delete('tokens/:id')

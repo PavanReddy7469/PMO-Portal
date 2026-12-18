@@ -5,12 +5,14 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { AppRole } from '@prisma/client';
+import { AppRole, ApiTokenScope } from '@prisma/client';
 import { FilesService, sanitizeFilename } from '../src/files/files.service';
 import {
   AuthService,
+  generateTotpCode,
   hashToken,
   validatePasswordStrength,
+  verifyTotpCode,
 } from '../src/auth/auth.service';
 import { AuthGuard, SESSION_COOKIE_NAME } from '../src/auth/auth.guard';
 import { HealthController } from '../src/health/health.controller';
@@ -210,5 +212,56 @@ describe('Security Audit Hardening Suite', () => {
       disconnect,
     } as any);
     expect(disconnect).toHaveBeenCalledWith(true);
+  });
+
+  it('verifies TOTP 2FA codes and blocks write requests with READ_ONLY API tokens (F-08, F-10)', async () => {
+    const secret = 'JBSWY3DPEHPK3PXP';
+    const validCode = generateTotpCode(secret, Math.floor(Date.now() / 1000 / 30));
+    expect(verifyTotpCode(secret, validCode)).toBe(true);
+    expect(verifyTotpCode(secret, '000000')).toBe(false);
+
+    const prisma: any = {
+      apiToken: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: 9,
+          userId: 1,
+          scope: ApiTokenScope.READ_ONLY,
+          revokedAt: null,
+          expiresAt: new Date(Date.now() + 60_000),
+          user: {
+            id: 1,
+            username: 'pavan',
+            email: 'p@sb.test',
+            name: 'Pavan',
+            employeeId: 'SB002',
+            appRole: AppRole.ADMINISTRATOR,
+            isActive: true,
+            mustChangePassword: false,
+            twoFactorEnabled: false,
+            isLdap: false,
+          },
+        }),
+        update: vi.fn(),
+      },
+    };
+    const guard = new AuthGuard(
+      new Reflector(),
+      prisma,
+      new AuthService(prisma, { log: vi.fn() } as any),
+    );
+    const postWithReadOnlyCtx: any = {
+      getHandler: () => () => {},
+      getClass: () => class {},
+      switchToHttp: () => ({
+        getRequest: () => ({
+          method: 'POST',
+          cookies: {},
+          headers: { authorization: 'Bearer sb_readonly_token' },
+        }),
+      }),
+    };
+    await expect(guard.canActivate(postWithReadOnlyCtx)).rejects.toThrow(
+      ForbiddenException,
+    );
   });
 });

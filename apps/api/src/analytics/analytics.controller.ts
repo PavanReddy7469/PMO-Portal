@@ -61,7 +61,18 @@ export class AnalyticsController {
   }
 
   @Get('audit-logs')
-  auditLogs(@CurrentUser() user: AuthenticatedUser) {
-    return this.analytics.listAuditLogs(user);
+  auditLogs(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('action') action?: string,
+    @Query('actorId') actorId?: string,
+    @Query('take') take?: string,
+    @Query('skip') skip?: string,
+  ) {
+    return this.analytics.listAuditLogs(user, {
+      action: action || undefined,
+      actorId: actorId ? Number(actorId) : undefined,
+      take: take ? Number(take) : undefined,
+      skip: skip ? Number(skip) : undefined,
+    });
   }
 }

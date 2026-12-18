@@ -413,13 +413,23 @@ export class AnalyticsService {
     });
   }
 
-  async listAuditLogs(user: AuthenticatedUser) {
+  async listAuditLogs(
+    user: AuthenticatedUser,
+    options?: { action?: string; actorId?: number; take?: number; skip?: number },
+  ) {
     if (user.appRole !== AppRole.ADMINISTRATOR) {
       throw new ForbiddenException('Only administrators can view audit logs.');
     }
+    const take = Math.min(Math.max(options?.take ?? 100, 1), 500);
+    const skip = Math.max(options?.skip ?? 0, 0);
     return this.prisma.auditLog.findMany({
+      where: {
+        ...(options?.action ? { action: options.action } : {}),
+        ...(options?.actorId ? { actorId: options.actorId } : {}),
+      },
       orderBy: { createdAt: 'desc' },
-      take: 100,
+      take,
+      skip,
       include: {
         actor: { select: { id: true, name: true, employeeId: true } },
       },

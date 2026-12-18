@@ -3,12 +3,14 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectsService } from '../projects/projects.service';
+import { AuditService } from '../common/audit.service';
 import { AuthenticatedUser } from '../auth/roles.decorator';
 import {
   canPerformAction,
@@ -123,6 +125,7 @@ export class FilesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly projectsService: ProjectsService,
+    @Optional() private readonly audit?: AuditService,
   ) {
     this.uploadDir = path.resolve(
       process.env.UPLOAD_DIR || './storage/uploads',
@@ -224,6 +227,14 @@ export class FilesService {
     // BR-41: Legacy markup files (or any markup) must be served as attachment, never inline
     const forceDownload =
       file.isMarkupLegacy || FORBIDDEN_UPLOAD_EXTENSIONS.has(ext);
+
+    await this.audit?.log({
+      actorId: user.id,
+      action: 'FILE_DOWNLOADED',
+      entityType: 'Attachment',
+      entityId: file.id,
+      metadata: { projectId: file.projectId, originalName: file.originalName },
+    });
 
     return { file, forceDownload };
   }

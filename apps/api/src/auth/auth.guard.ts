@@ -6,7 +6,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { AppRole } from '@prisma/client';
+import { ApiTokenScope, AppRole } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthService, hashToken } from './auth.service';
 import {
@@ -17,6 +17,8 @@ import {
 } from './roles.decorator';
 
 export const SESSION_COOKIE_NAME = 'sb_session';
+const SESSION_IDLE_TIMEOUT_MS = 12 * 60 * 60 * 1000; // 12 hours
+const ACTIVITY_TOUCH_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
 
 @Injectable()
 export class AuthGuard implements CanActivate {
@@ -136,6 +138,23 @@ export class AuthGuard implements CanActivate {
         session.expiresAt > new Date() &&
         session.user.isActive
       ) {
+        const lastActive = session.lastActivityAt
+          ? new Date(session.lastActivityAt).getTime()
+          : Date.now();
+        if (Date.now() - lastActive > SESSION_IDLE_TIMEOUT_MS) {
+          await this.prisma.session
+            .delete({ where: { id: session.id } })
+            .catch(() => undefined);
+          return null;
+        }
+        if (Date.now() - lastActive > ACTIVITY_TOUCH_INTERVAL_MS) {
+          await this.prisma.session
+            .update({
+              where: { id: session.id },
+              data: { lastActivityAt: new Date() },
+            })
+            .catch(() => undefined);
+        }
         return this.toAuthUser(session.user, 'session');
       }
     }
@@ -158,9 +177,21 @@ export class AuthGuard implements CanActivate {
         (!apiToken.expiresAt || apiToken.expiresAt > new Date()) &&
         apiToken.user.isActive
       ) {
+        const method = String(request.method || 'GET').toUpperCase();
+        if (
+          apiToken.scope === ApiTokenScope.READ_ONLY &&
+          !['GET', 'HEAD', 'OPTIONS'].includes(method)
+        ) {
+          throw new ForbiddenException(
+            'Read-only API token cannot perform write operations.',
+          );
+        }
         await this.prisma.apiToken.update({
           where: { id: apiToken.id },
-          data: { lastUsedAt: new Date() },
+          data: {
+            lastUsedAt: new Date(),
+            lastUsedIp: request.ip ?? null,
+          },
         });
         return this.toAuthUser(apiToken.user, 'api_token');
       }
