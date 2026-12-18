@@ -110,7 +110,8 @@ export const HomePage: React.FC = () => {
 
       {/* 4 KPI Cards */}
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div className="relative overflow-hidden rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-indigo-500 via-emerald-500 via-amber-400 to-rose-500" />
           <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
             Active Projects
           </div>
@@ -120,7 +121,7 @@ export const HomePage: React.FC = () => {
           <div className="mt-0.5 text-xs text-slate-400">You have access to</div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div className="rounded-xl border border-slate-200 border-t-2 border-t-emerald-500 bg-white p-4 shadow-sm">
           <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
             Open Tasks
           </div>
@@ -140,7 +141,7 @@ export const HomePage: React.FC = () => {
           <div className="mt-0.5 text-xs text-slate-400">Needs a decision</div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div className="rounded-xl border border-slate-200 border-t-2 border-t-amber-400 bg-white p-4 shadow-sm">
           <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
             Due This Week
           </div>
