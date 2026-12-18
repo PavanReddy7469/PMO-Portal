@@ -2,7 +2,7 @@ import { test, expect, Page } from '@playwright/test';
 
 async function signIn(page: Page, username: string, password = 'Superbee@2026!') {
   await page.goto('/');
-  await page.getByPlaceholder('e.g. sudheep').fill(username);
+  await page.getByPlaceholder('Username or email').fill(username);
   await page.locator('input[type="password"]').fill(password);
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByText('Sign out')).toBeVisible();

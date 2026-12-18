@@ -11,6 +11,15 @@ import { PrismaService } from '../prisma/prisma.service';
 import { BoardGateway } from '../realtime/board.gateway';
 import { getTodayIstDateString } from '../common/date.util';
 
+function escapeHtml(raw: unknown): string {
+  return String(raw ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 @Injectable()
 export class NotificationsService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(NotificationsService.name);
@@ -40,7 +49,9 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
     const connection = {
       host: process.env.REDIS_HOST || 'localhost',
       port: Number(process.env.REDIS_PORT) || 6379,
-      maxRetriesPerRequest: 1,
+      maxRetriesPerRequest: null,
+      connectTimeout: 2000,
+      enableOfflineQueue: false,
     };
 
     try {
@@ -157,7 +168,7 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
       const listHtml = items
         .map(
           (i) =>
-            `<li><strong>${i.eventName}</strong> — ${JSON.stringify(i.eventData)}</li>`,
+            `<li><strong>${escapeHtml(i.eventName)}</strong> — ${escapeHtml(JSON.stringify(i.eventData))}</li>`,
         )
         .join('');
 
@@ -166,7 +177,7 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
         `SUPERBEE Digest (${items.length} updates)`,
         this.wrapSuperbeeFrame(
           'Your Scheduled Digest',
-          `<p>Hello ${recipient.name}, here are your updates:</p><ul>${listHtml}</ul>`,
+          `<p>Hello ${escapeHtml(recipient.name)}, here are your updates:</p><ul>${listHtml}</ul>`,
         ),
       );
 
@@ -232,8 +243,8 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
           task.assignee.email,
           `[${task.code}] Reminder: ${kind.replace(/_/g, ' ')}`,
           this.wrapSuperbeeFrame(
-            `Task Reminder: ${task.code}`,
-            `<p><strong>${task.title}</strong> (${task.project.name})</p><p>Status: ${kind.replace(/_/g, ' ')}</p>`,
+            `Task Reminder: ${escapeHtml(task.code)}`,
+            `<p><strong>${escapeHtml(task.title)}</strong> (${escapeHtml(task.project.name)})</p><p>Status: ${escapeHtml(kind.replace(/_/g, ' '))}</p>`,
           ),
         );
 

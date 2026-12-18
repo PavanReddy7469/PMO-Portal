@@ -20,6 +20,11 @@ export const SettingsPage: React.FC = () => {
   const [editUserEmpId, setEditUserEmpId] = useState('');
   const [editUserRole, setEditUserRole] = useState<'USER' | 'MANAGER' | 'ADMINISTRATOR'>('USER');
 
+  const { data: authMe } = useQuery({
+    queryKey: ['auth-me'],
+    queryFn: () => apiFetch<{ id: number }>('/auth/me'),
+  });
+
   const { data: users = [] } = useQuery({
     queryKey: ['users'],
     queryFn: () => apiFetch<any[]>('/users'),
@@ -202,18 +207,20 @@ export const SettingsPage: React.FC = () => {
                         >
                           Reset Password
                         </button>
-                        <button
-                          onClick={async () => {
-                            await apiFetch(`/users/${u.id}`, {
-                              method: 'PATCH',
-                              body: JSON.stringify({ isActive: !u.isActive }),
-                            });
-                            qc.invalidateQueries({ queryKey: ['users'] });
-                          }}
-                          className="rounded border border-slate-200 px-2 py-1 text-xs hover:bg-slate-50"
-                        >
-                          {u.isActive ? 'Deactivate' : 'Activate'}
-                        </button>
+                        {authMe?.id !== u.id && (
+                          <button
+                            onClick={async () => {
+                              await apiFetch(`/users/${u.id}`, {
+                                method: 'PATCH',
+                                body: JSON.stringify({ isActive: !u.isActive }),
+                              });
+                              qc.invalidateQueries({ queryKey: ['users'] });
+                            }}
+                            className="rounded border border-slate-200 px-2 py-1 text-xs hover:bg-slate-50"
+                          >
+                            {u.isActive ? 'Deactivate' : 'Activate'}
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>

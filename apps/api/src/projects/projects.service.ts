@@ -168,7 +168,10 @@ export class ProjectsService {
 
     // BR-04: Chosen owner (if exists) becomes Project Manager; otherwise creator.
     let ownerId = actor.id;
-    if (input.ownerId && input.ownerId !== actor.id) {
+    const canAssignOwner =
+      actor.appRole === AppRole.ADMINISTRATOR ||
+      actor.appRole === AppRole.MANAGER;
+    if (canAssignOwner && input.ownerId && input.ownerId !== actor.id) {
       const chosen = await this.prisma.user.findUnique({
         where: { id: input.ownerId },
       });

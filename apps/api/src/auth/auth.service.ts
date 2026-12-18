@@ -12,8 +12,12 @@ import { AuditService } from '../common/audit.service';
 import { formatUserDisplayName } from '@superbee/shared';
 
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+const API_TOKEN_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90 days
 const MAX_LOGIN_ATTEMPTS = 5;
+const MAX_IP_ATTEMPTS = 20;
 const LOCKOUT_WINDOW_MS = 15 * 60 * 1000;
+const DUMMY_ARGON2_HASH =
+  '$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHRmb3JkdW1teQ$q4l+0n0V7R9zV6O+hX6o9oW4c7nK2K1fN1u4mQ3lL8Y';
 
 export function hashToken(raw: string): string {
   return crypto.createHash('sha256').update(raw).digest('hex');
@@ -63,10 +67,20 @@ export class AuthService {
     return argon2.hash(plain);
   }
 
-  private checkRateLimit(key: string): void {
+  private pruneExpiredFailures(now: number): void {
+    if (this.failedAttempts.size < 200) return;
+    for (const [k, v] of this.failedAttempts.entries()) {
+      if (v.resetAt <= now) {
+        this.failedAttempts.delete(k);
+      }
+    }
+  }
+
+  private checkRateLimit(key: string, maxAttempts = MAX_LOGIN_ATTEMPTS): void {
     const entry = this.failedAttempts.get(key);
     const now = Date.now();
-    if (entry && entry.resetAt > now && entry.count >= MAX_LOGIN_ATTEMPTS) {
+    this.pruneExpiredFailures(now);
+    if (entry && entry.resetAt > now && entry.count >= maxAttempts) {
       throw new ForbiddenException(
         'Too many failed login attempts. Please try again in 15 minutes.',
       );
@@ -100,8 +114,10 @@ export class AuthService {
     ipAddress?: string,
   ) {
     const normalized = usernameOrEmail.trim().toLowerCase();
+    const ipKey = `ip:${ipAddress ?? 'local'}`;
     const rateKey = `${normalized}:${ipAddress ?? 'local'}`;
-    this.checkRateLimit(rateKey);
+    this.checkRateLimit(ipKey, MAX_IP_ATTEMPTS);
+    this.checkRateLimit(rateKey, MAX_LOGIN_ATTEMPTS);
 
     const user = await this.prisma.user.findFirst({
       where: {
@@ -110,13 +126,29 @@ export class AuthService {
     });
 
     if (!user || !user.isActive) {
+      await argon2.verify(DUMMY_ARGON2_HASH, password).catch(() => false);
       this.recordFailure(rateKey);
+      this.recordFailure(ipKey);
+      await this.audit.log({
+        action: 'AUTH_LOGIN_FAILED',
+        entityType: 'User',
+        entityId: normalized,
+        metadata: { username: normalized, ipAddress, userAgent },
+      });
       throw new UnauthorizedException('Invalid username or password.');
     }
 
     const valid = await this.verifyPassword(user.passwordHash, password);
     if (!valid) {
       this.recordFailure(rateKey);
+      this.recordFailure(ipKey);
+      await this.audit.log({
+        actorId: user.id,
+        action: 'AUTH_LOGIN_FAILED',
+        entityType: 'User',
+        entityId: user.id,
+        metadata: { ipAddress, userAgent },
+      });
       throw new UnauthorizedException('Invalid username or password.');
     }
 
@@ -202,8 +234,12 @@ export class AuthService {
           mustChangePassword: false,
         },
       }),
-      // Revoke all existing sessions on password change
+      // Revoke all existing sessions and API tokens on password change
       this.prisma.session.deleteMany({ where: { userId } }),
+      this.prisma.apiToken.updateMany({
+        where: { userId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      }),
     ]);
 
     await this.audit.log({
@@ -221,17 +257,27 @@ export class AuthService {
       throw new BadRequestException('Token name is required.');
     }
     const rawToken = `sb_${crypto.randomBytes(24).toString('hex')}`;
+    const expiresAt = new Date(Date.now() + API_TOKEN_TTL_MS);
     const record = await this.prisma.apiToken.create({
       data: {
         userId,
         name: name.trim(),
         tokenHash: hashToken(rawToken),
+        expiresAt,
       },
+    });
+    await this.audit.log({
+      actorId: userId,
+      action: 'API_TOKEN_CREATED',
+      entityType: 'ApiToken',
+      entityId: record.id,
+      metadata: { name: record.name, expiresAt },
     });
     return {
       id: record.id,
       name: record.name,
       token: rawToken,
+      expiresAt: record.expiresAt,
       createdAt: record.createdAt,
     };
   }
@@ -243,6 +289,7 @@ export class AuthService {
         id: true,
         name: true,
         lastUsedAt: true,
+        expiresAt: true,
         createdAt: true,
       },
       orderBy: { createdAt: 'desc' },
@@ -253,6 +300,12 @@ export class AuthService {
     await this.prisma.apiToken.updateMany({
       where: { id: tokenId, userId, revokedAt: null },
       data: { revokedAt: new Date() },
+    });
+    await this.audit.log({
+      actorId: userId,
+      action: 'API_TOKEN_REVOKED',
+      entityType: 'ApiToken',
+      entityId: tokenId,
     });
     return { ok: true };
   }

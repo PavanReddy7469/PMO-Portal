@@ -15,11 +15,37 @@ import {
   FORBIDDEN_UPLOAD_EXTENSIONS,
 } from '@superbee/shared';
 
+const ALLOWED_UPLOAD_EXTENSIONS = new Set([
+  'png',
+  'jpg',
+  'jpeg',
+  'webp',
+  'gif',
+  'pdf',
+  'txt',
+  'csv',
+  'md',
+  'doc',
+  'docx',
+  'xls',
+  'xlsx',
+  'ppt',
+  'pptx',
+  'zip',
+  'step',
+  'stp',
+  'iges',
+  'igs',
+  'dxf',
+  'dwg',
+  'stl',
+]);
+
 /**
- * BR-40: Extract real final extension (so report.svg.pdf -> pdf).
+ * BR-40: Extract real final extension (strip trailing dots/whitespace so "a.svg." -> "svg").
  */
 export function getRealExtension(filename: string): string {
-  const base = path.basename(filename.trim());
+  const base = path.basename(filename.trim()).replace(/\.+$/, '');
   const idx = base.lastIndexOf('.');
   if (idx === -1 || idx === base.length - 1) return '';
   return base.slice(idx + 1).toLowerCase();
@@ -35,12 +61,59 @@ export function sanitizeFilename(raw: string): string {
 
 export function assertAllowedUploadFilename(filename: string): string {
   const ext = getRealExtension(filename);
-  if (FORBIDDEN_UPLOAD_EXTENSIONS.has(ext)) {
+  if (FORBIDDEN_UPLOAD_EXTENSIONS.has(ext) || !ALLOWED_UPLOAD_EXTENSIONS.has(ext)) {
     throw new BadRequestException(
-      `Files of type .${ext} are refused for security reasons (BR-40).`,
+      `Files of type .${ext || 'unknown'} are refused for security reasons (BR-40).`,
     );
   }
   return ext;
+}
+
+export function detectSafeMimeType(ext: string, buffer?: Buffer): string {
+  if (buffer && buffer.length >= 4) {
+    // Reject SVG/HTML/XML markup disguised with a safe extension
+    const head = buffer.subarray(0, 512).toString('utf8').trimStart().toLowerCase();
+    if (
+      head.startsWith('<svg') ||
+      head.startsWith('<!doctype html') ||
+      head.startsWith('<html') ||
+      head.includes('<script')
+    ) {
+      throw new BadRequestException(
+        'Markup or script content inside an uploaded file is refused (BR-40).',
+      );
+    }
+
+    // PNG magic bytes: 89 50 4E 47
+    if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) {
+      return 'image/png';
+    }
+    // JPEG magic bytes: FF D8 FF
+    if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+      return 'image/jpeg';
+    }
+    // GIF magic bytes: GIF8
+    if (buffer.subarray(0, 4).toString('ascii') === 'GIF8') {
+      return 'image/gif';
+    }
+    // WEBP magic bytes: RIFF....WEBP
+    if (
+      buffer.length >= 12 &&
+      buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+    ) {
+      return 'image/webp';
+    }
+    // PDF magic bytes: %PDF
+    if (buffer.subarray(0, 4).toString('ascii') === '%PDF') {
+      return 'application/pdf';
+    }
+  }
+
+  if (ext === 'txt') return 'text/plain; charset=utf-8';
+  if (ext === 'csv') return 'text/csv; charset=utf-8';
+  if (ext === 'md') return 'text/markdown; charset=utf-8';
+  return 'application/octet-stream';
 }
 
 @Injectable()
@@ -86,9 +159,10 @@ export class FilesService {
       );
     }
 
-    // BR-40: Refuse forbidden markup extensions
+    // BR-40: Enforce allow-list and server-side MIME / magic-byte verification
     const safeOriginalName = sanitizeFilename(file.originalname);
     const ext = assertAllowedUploadFilename(safeOriginalName);
+    const verifiedMime = detectSafeMimeType(ext, file.buffer);
 
     const safeFilename = `${crypto.randomUUID()}${ext ? `.${ext}` : ''}`;
     const projectDir = path.join(this.uploadDir, String(task.projectId));
@@ -103,7 +177,7 @@ export class FilesService {
         uploaderId: user.id,
         filename: safeFilename,
         originalName: safeOriginalName,
-        mimeType: file.mimetype || 'application/octet-stream',
+        mimeType: verifiedMime,
         sizeBytes: file.size,
         storagePath: fullPath,
         isMarkupLegacy: false,

@@ -63,7 +63,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#1d153d] focus:outline-none focus:ring-2 focus:ring-[#1d153d]/20"
-              placeholder="e.g. sudheep"
+              placeholder="Username or email"
             />
           </div>
 

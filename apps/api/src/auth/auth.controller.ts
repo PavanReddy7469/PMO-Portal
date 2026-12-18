@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   HttpCode,
   HttpStatus,
@@ -139,6 +140,11 @@ export class AuthController {
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: CreateTokenDto,
   ) {
+    if (user.authMethod !== 'session') {
+      throw new ForbiddenException(
+        'API tokens can only be created from an interactive session.',
+      );
+    }
     return this.authService.createApiToken(user.id, dto.name);
   }
 

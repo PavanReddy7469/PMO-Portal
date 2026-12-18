@@ -48,31 +48,42 @@ export class AuthGuard implements CanActivate {
         (request.method || '').toUpperCase(),
       )
     ) {
-      const origin = request.headers?.origin;
+      const origin = request.headers?.origin || request.headers?.referer;
+      if (!origin && process.env.NODE_ENV === 'production') {
+        throw new ForbiddenException(
+          'Missing Origin/Referer on state-changing request.',
+        );
+      }
       if (origin) {
         const allowedOrigin = new URL(
           process.env.APP_URL || 'http://localhost:5173',
         ).origin;
-        let originHost = '';
+        let originParsed: URL | null = null;
         try {
-          originHost = new URL(origin).host;
+          originParsed = new URL(origin);
         } catch {
-          originHost = '';
+          originParsed = null;
         }
-        const forwardedHost = String(
-          request.headers?.['x-forwarded-host'] || request.headers?.host || '',
-        )
-          .split(',')[0]
-          .trim();
+        const originHost = originParsed?.host ?? '';
+        const originVal = originParsed?.origin ?? '';
+        const forwardedHost =
+          process.env.TRUST_PROXY === 'true'
+            ? String(
+                request.headers?.['x-forwarded-host'] ||
+                  request.headers?.host ||
+                  '',
+              )
+                .split(',')[0]
+                .trim()
+            : String(request.headers?.host || '').trim();
         const isTunnelPreview =
           process.env.NODE_ENV !== 'production' &&
           originHost.endsWith('.trycloudflare.com');
-        const isSameForwardedHost =
-          Boolean(forwardedHost) && originHost === forwardedHost;
+        const isSameHost = Boolean(forwardedHost) && originHost === forwardedHost;
 
         if (
-          origin !== allowedOrigin &&
-          !isSameForwardedHost &&
+          originVal !== allowedOrigin &&
+          !isSameHost &&
           !isTunnelPreview
         ) {
           throw new ForbiddenException(
@@ -141,38 +152,17 @@ export class AuthGuard implements CanActivate {
         where: { tokenHash: hashToken(rawToken) },
         include: { user: true },
       });
-      if (apiToken && !apiToken.revokedAt && apiToken.user.isActive) {
+      if (
+        apiToken &&
+        !apiToken.revokedAt &&
+        (!apiToken.expiresAt || apiToken.expiresAt > new Date()) &&
+        apiToken.user.isActive
+      ) {
         await this.prisma.apiToken.update({
           where: { id: apiToken.id },
           data: { lastUsedAt: new Date() },
         });
         return this.toAuthUser(apiToken.user, 'api_token');
-      }
-    }
-
-    if (authHeader.startsWith('Basic ')) {
-      const decoded = Buffer.from(authHeader.slice(6), 'base64').toString('utf8');
-      const sepIndex = decoded.indexOf(':');
-      if (sepIndex === -1) return null;
-      const username = decoded.slice(0, sepIndex).trim().toLowerCase();
-      const secret = decoded.slice(sepIndex + 1);
-
-      const user = await this.prisma.user.findUnique({ where: { username } });
-      if (!user || !user.isActive) return null;
-
-      // BR-37: A person with two-factor enabled can use the API only with an API key, not their password
-      if (user.twoFactorEnabled) {
-        throw new UnauthorizedException(
-          'Users with two-factor authentication enabled must use an API token (BR-37).',
-        );
-      }
-
-      const valid = await this.authService.verifyPassword(
-        user.passwordHash,
-        secret,
-      );
-      if (valid) {
-        return this.toAuthUser(user, 'basic');
       }
     }
 

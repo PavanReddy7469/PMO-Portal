@@ -14,6 +14,8 @@ import {
 } from '../src/auth/auth.service';
 import { AuthGuard, SESSION_COOKIE_NAME } from '../src/auth/auth.guard';
 import { HealthController } from '../src/health/health.controller';
+import { UsersService } from '../src/users/users.service';
+import { BoardGateway } from '../src/realtime/board.gateway';
 import { ProjectRole } from '@superbee/shared';
 
 describe('Security Audit Hardening Suite', () => {
@@ -118,5 +120,95 @@ describe('Security Audit Hardening Suite', () => {
       NotFoundException,
     );
     expect(hc.check('super-secret-health-token').status).toBe('ok');
+  });
+
+  it('rejects Authorization: Basic and spoofing SVG uploads with trailing dots or PNG extension (F-02, F-05)', async () => {
+    const prisma: any = {
+      user: { findUnique: vi.fn() },
+    };
+    const guard = new AuthGuard(
+      new Reflector(),
+      prisma,
+      new AuthService(prisma, { log: vi.fn() } as any),
+    );
+    const basicCtx: any = {
+      getHandler: () => () => {},
+      getClass: () => class {},
+      switchToHttp: () => ({
+        getRequest: () => ({
+          method: 'GET',
+          cookies: {},
+          headers: { authorization: 'Basic YWRtaW46cGFzcw==' },
+        }),
+      }),
+    };
+    await expect(guard.canActivate(basicCtx)).rejects.toThrow();
+
+    const files = new FilesService(
+      { task: { findUnique: vi.fn().mockResolvedValue({ id: 1, projectId: 1 }) } } as any,
+      { assertProjectAccess: vi.fn().mockResolvedValue(ProjectRole.ENGINEER) } as any,
+      { log: vi.fn() } as any,
+    );
+    await expect(
+      files.uploadTaskFile(
+        1,
+        { id: 1, appRole: AppRole.ADMINISTRATOR } as any,
+        {
+          originalname: 'a.svg.',
+          mimetype: 'image/png',
+          size: 16,
+          buffer: Buffer.from('<svg></svg>'),
+        } as any,
+      ),
+    ).rejects.toThrow(BadRequestException);
+    await expect(
+      files.uploadTaskFile(
+        1,
+        { id: 1, appRole: AppRole.ADMINISTRATOR } as any,
+        {
+          originalname: 'disguised.png',
+          mimetype: 'image/png',
+          size: 24,
+          buffer: Buffer.from('<svg onload=alert(1)>'),
+        } as any,
+      ),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('prevents self-deactivation, last-admin demotion, and unauthenticated WebSocket connections (F-01, F-12)', async () => {
+    const prisma: any = {
+      user: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: 1,
+          appRole: AppRole.ADMINISTRATOR,
+          isActive: true,
+        }),
+        count: vi.fn().mockResolvedValue(1),
+      },
+      session: { findUnique: vi.fn().mockResolvedValue(null) },
+    };
+    const users = new UsersService(
+      prisma,
+      new AuthService(prisma, { log: vi.fn() } as any),
+      { log: vi.fn() } as any,
+    );
+    await expect(users.updateUser(1, 1, { isActive: false })).rejects.toThrow(
+      BadRequestException,
+    );
+    await expect(
+      users.updateUser(2, 1, { appRole: AppRole.USER }),
+    ).rejects.toThrow(BadRequestException);
+
+    const gateway = new BoardGateway(
+      prisma,
+      { assertProjectAccess: vi.fn() } as any,
+    );
+    const disconnect = vi.fn();
+    await gateway.handleConnection({
+      handshake: { headers: {}, auth: {} },
+      data: {},
+      disconnect,
+    } as any);
+    expect(disconnect).toHaveBeenCalledWith(true);
   });
 });

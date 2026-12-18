@@ -1,12 +1,25 @@
 import { PrismaClient, AppRole, AircraftType, TaskStatus } from '@prisma/client';
 import * as argon2 from 'argon2';
+import * as crypto from 'crypto';
 import { ProjectRole, DEFAULT_PROJECT_COLUMNS } from '@superbee/shared';
 
 const prisma = new PrismaClient();
 
 async function main() {
-  const defaultPassword = process.env.SEED_PASSWORD || 'Superbee@2026!';
+  if (process.env.NODE_ENV === 'production' && process.env.ALLOW_SEED !== 'true') {
+    throw new Error('Refusing to run demo seed in production without ALLOW_SEED=true.');
+  }
+
+  const envPassword = process.env.SEED_PASSWORD;
+  if (!envPassword && process.env.NODE_ENV === 'production') {
+    throw new Error('SEED_PASSWORD must be set explicitly.');
+  }
+  const defaultPassword = envPassword || crypto.randomBytes(12).toString('base64url');
+  if (!envPassword) {
+    console.log(`[seed] Generated one-time dev seed password: ${defaultPassword}`);
+  }
   const passwordHash = await argon2.hash(defaultPassword);
+  const requireChange = !envPassword;
 
   // Two admin accounts from Day 1 (Rebuild Plan) + one test user per role
   const seedUsers = [
@@ -16,7 +29,7 @@ async function main() {
       name: 'Sudheep',
       employeeId: 'SB001',
       appRole: AppRole.ADMINISTRATOR,
-      mustChangePassword: false,
+      mustChangePassword: requireChange,
     },
     {
       username: 'admin2',
@@ -24,7 +37,7 @@ async function main() {
       name: 'Pavan Admin',
       employeeId: 'SB002',
       appRole: AppRole.ADMINISTRATOR,
-      mustChangePassword: false,
+      mustChangePassword: requireChange,
     },
     {
       username: 'pm_user',
@@ -32,7 +45,7 @@ async function main() {
       name: 'Priya PM',
       employeeId: 'SB003',
       appRole: AppRole.MANAGER,
-      mustChangePassword: false,
+      mustChangePassword: requireChange,
     },
     {
       username: 'tl_user',
@@ -40,7 +53,7 @@ async function main() {
       name: 'Rahul Lead',
       employeeId: 'SB004',
       appRole: AppRole.USER,
-      mustChangePassword: false,
+      mustChangePassword: requireChange,
     },
     {
       username: 'eng_user',

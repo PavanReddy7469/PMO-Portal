@@ -45,9 +45,7 @@ export class UsersService {
     if (!username || !email || !input.name.trim()) {
       throw new BadRequestException('Username, email, and name are required.');
     }
-    if (!input.password || input.password.length < 8) {
-      throw new BadRequestException('Password must be at least 8 characters.');
-    }
+    validatePasswordStrength(input.password);
 
     const existing = await this.prisma.user.findFirst({
       where: { OR: [{ username }, { email }] },
@@ -107,6 +105,30 @@ export class UsersService {
     const existing = await this.prisma.user.findUnique({ where: { id: userId } });
     if (!existing) {
       throw new NotFoundException('User not found.');
+    }
+
+    if (userId === actorId) {
+      if (input.isActive === false) {
+        throw new BadRequestException('You cannot deactivate your own account.');
+      }
+      if (input.appRole !== undefined && input.appRole !== AppRole.ADMINISTRATOR) {
+        throw new BadRequestException('You cannot demote your own administrator role.');
+      }
+    }
+
+    if (
+      existing.appRole === AppRole.ADMINISTRATOR &&
+      (input.isActive === false ||
+        (input.appRole !== undefined && input.appRole !== AppRole.ADMINISTRATOR))
+    ) {
+      const activeAdmins = await this.prisma.user.count({
+        where: { appRole: AppRole.ADMINISTRATOR, isActive: true },
+      });
+      if (activeAdmins <= 1) {
+        throw new BadRequestException(
+          'Cannot deactivate or demote the last active administrator.',
+        );
+      }
     }
 
     const updated = await this.prisma.user.update({
@@ -171,8 +193,12 @@ export class UsersService {
           mustChangePassword: actorId !== userId,
         },
       }),
-      // Invalidate active sessions when admin resets password
+      // Invalidate active sessions and API tokens when admin resets password (F-08)
       this.prisma.session.deleteMany({ where: { userId } }),
+      this.prisma.apiToken.updateMany({
+        where: { userId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      }),
     ]);
 
     await this.audit.log({
@@ -240,17 +266,21 @@ export class UsersService {
           role: m.role,
         }));
 
+      const canSeeDetails =
+        isAdmin || u.id === viewer.id || visibleProjects.length > 0;
+
       return {
         id: u.id,
-        username: u.username,
-        email: u.email,
+        username: canSeeDetails ? u.username : '',
+        email: canSeeDetails ? u.email : '',
         name: u.name,
         employeeId: u.employeeId,
         displayName: formatUserDisplayName(u.name, u.employeeId),
-        appRole: u.appRole,
-        isActive: u.isActive,
-        mustChangePassword: u.mustChangePassword,
-        notificationPreference: u.notificationPreference,
+        appRole: canSeeDetails ? u.appRole : AppRole.USER,
+        isActive: canSeeDetails ? u.isActive : true,
+        mustChangePassword: isAdmin ? u.mustChangePassword : false,
+        notificationPreference:
+          isAdmin || u.id === viewer.id ? u.notificationPreference : 'EMAIL',
         projects: visibleProjects,
       };
     });
