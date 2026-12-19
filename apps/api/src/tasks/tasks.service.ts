@@ -1005,6 +1005,16 @@ export class TasksService {
 
     const startDate = assertNotBackdated(input.startDate, null, 'startDate');
     const dueDate = assertNotBackdated(input.dueDate, null, 'dueDate');
+    // DA-10 (subtasks): dueDate >= startDate
+    if (startDate && dueDate && dueDate.getTime() < startDate.getTime()) {
+      throw new BadRequestException(
+        'Due date cannot be earlier than start date.',
+      );
+    }
+    // DA-17 (subtasks): assignee must be a member of the project
+    if (input.assigneeId) {
+      await this.assertProjectMember(task.projectId, input.assigneeId);
+    }
 
     const created = await this.prisma.subtask.create({
       data: {
@@ -1091,6 +1101,23 @@ export class TasksService {
       subtask.dueDate,
       'dueDate',
     );
+    // DA-10 (subtasks): compare against stored value when only one side is sent
+    const effectiveStart =
+      startDate !== undefined ? startDate : subtask.startDate;
+    const effectiveDue = dueDate !== undefined ? dueDate : subtask.dueDate;
+    if (
+      effectiveStart &&
+      effectiveDue &&
+      effectiveDue.getTime() < effectiveStart.getTime()
+    ) {
+      throw new BadRequestException(
+        'Due date cannot be earlier than start date.',
+      );
+    }
+    // DA-17 (subtasks): assignee must be a member of the project
+    if (input.assigneeId) {
+      await this.assertProjectMember(subtask.task.projectId, input.assigneeId);
+    }
 
     const updated = await this.prisma.subtask.update({
       where: { id: subtaskId },

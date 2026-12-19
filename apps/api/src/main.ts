@@ -3,8 +3,19 @@ import { ValidationPipe } from '@nestjs/common';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
+import { twoFactorKeyProblem } from './auth/auth.service';
 
 async function bootstrap() {
+  if (process.env.NODE_ENV === 'production') {
+    const problem = twoFactorKeyProblem();
+    if (problem) {
+      console.error(
+        `[startup] ${problem} Generate one with: openssl rand -hex 32`,
+      );
+      process.exit(1);
+    }
+  }
+
   const app = await NestFactory.create(AppModule);
 
   app.setGlobalPrefix('api');

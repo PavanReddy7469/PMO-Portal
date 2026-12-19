@@ -1,4 +1,4 @@
-import { forwardRef, Inject, OnModuleInit, Optional } from '@nestjs/common';
+import { forwardRef, Inject, Logger, OnModuleInit } from '@nestjs/common';
 import {
   ConnectedSocket,
   MessageBody,
@@ -12,6 +12,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ProjectsService } from '../projects/projects.service';
 import { AuthService, hashToken } from '../auth/auth.service';
 import { SESSION_COOKIE_NAME } from '../auth/auth.guard';
+
+const SESSION_IDLE_TIMEOUT_MS = 12 * 60 * 60 * 1000; // keep in step with AuthGuard
 
 function parseCookieValue(cookieHeader: string | undefined, name: string): string | null {
   if (!cookieHeader) return null;
@@ -36,23 +38,68 @@ export class BoardGateway implements OnGatewayConnection, OnModuleInit {
   @WebSocketServer()
   server!: Server;
 
+  private readonly logger = new Logger(BoardGateway.name);
+
+  // Dependencies are required (not @Optional): if a module import is missing,
+  // Nest must fail at startup instead of silently disabling DA-02 / DA-03.
   constructor(
-    @Optional() private readonly prisma?: PrismaService,
-    @Optional()
+    private readonly prisma: PrismaService,
     @Inject(forwardRef(() => ProjectsService))
-    private readonly projectsService?: ProjectsService,
-    @Optional()
+    private readonly projectsService: ProjectsService,
     @Inject(forwardRef(() => AuthService))
     private readonly authService?: AuthService,
   ) {}
 
   onModuleInit() {
-    this.authService?.registerGateway(this);
+    if (!this.authService) {
+      throw new Error(
+        'BoardGateway: AuthService is not injectable. RealtimeModule must import AuthModule (DA-02).',
+      );
+    }
+    this.authService.registerGateway(this);
   }
 
-  disconnectUser(userId: number) {
-    if (this.server) {
-      this.server.in(`user:${userId}`).disconnectSockets(true);
+  /** All sockets authenticated as this user, whatever rooms they joined or left. */
+  private async socketsOfUser(userId: number) {
+    if (!this.server) return [];
+    const sockets = await this.server.fetchSockets();
+    return sockets.filter((s) => s.data?.user?.id === userId);
+  }
+
+  /**
+   * DA-02: end every live socket of a user (logout, password change/reset,
+   * deactivation, session revocation, role change). Matches on the socket's
+   * authenticated user id, so a client cannot dodge it by leaving its room.
+   */
+  disconnectUser(userId: number): void {
+    if (!this.server) return;
+    this.server.in(`user:${userId}`).disconnectSockets(true);
+    void this.socketsOfUser(userId)
+      .then((sockets) => sockets.forEach((s) => s.disconnect(true)))
+      .catch((err) => this.logger.warn(`disconnectUser(${userId}) failed: ${err}`));
+  }
+
+  /** Stop project events for a user removed from a project. */
+  async removeUserFromProject(userId: number, projectId: number): Promise<void> {
+    const room = `project:${projectId}`;
+    for (const s of await this.socketsOfUser(userId)) {
+      s.leave(room);
+    }
+  }
+
+  /** Re-check every socket in a project room (e.g. after the project became private). */
+  async revalidateProjectRoom(projectId: number): Promise<void> {
+    if (!this.server) return;
+    const room = `project:${projectId}`;
+    const sockets = await this.server.in(room).fetchSockets();
+    for (const s of sockets) {
+      const user = s.data?.user;
+      try {
+        if (!user) throw new Error('unauthenticated');
+        await this.projectsService.assertProjectAccess(projectId, user);
+      } catch {
+        s.leave(room);
+      }
     }
   }
 
@@ -88,6 +135,14 @@ export class BoardGateway implements OnGatewayConnection, OnModuleInit {
   }
 
   async handleConnection(client: Socket) {
+    // Messages (e.g. project:join) can arrive before the async lookup below has
+    // finished; handlers await this promise instead of silently dropping them.
+    const ready = this.authenticate(client);
+    client.data.authReady = ready;
+    await ready;
+  }
+
+  private async authenticate(client: Socket): Promise<void> {
     if (!this.prisma) {
       client.disconnect(true);
       return;
@@ -109,7 +164,15 @@ export class BoardGateway implements OnGatewayConnection, OnModuleInit {
           where: { tokenHash: hashToken(cookieToken) },
           include: { user: true },
         });
-        if (session && session.expiresAt > new Date() && session.user.isActive) {
+        const lastActive = session?.lastActivityAt
+          ? new Date(session.lastActivityAt).getTime()
+          : Date.now();
+        if (
+          session &&
+          session.expiresAt > new Date() &&
+          session.user.isActive &&
+          Date.now() - lastActive <= SESSION_IDLE_TIMEOUT_MS
+        ) {
           user = session.user;
         }
       }
@@ -163,8 +226,9 @@ export class BoardGateway implements OnGatewayConnection, OnModuleInit {
     @ConnectedSocket() client: Socket,
     @MessageBody() payload: { projectId: number },
   ) {
+    await client.data?.authReady;
     const user = client.data?.user;
-    if (!user || !payload?.projectId || !this.projectsService) return;
+    if (!user || !client.connected || !payload?.projectId || !this.projectsService) return;
     try {
       await this.projectsService.assertProjectAccess(Number(payload.projectId), user);
       client.join(`project:${Number(payload.projectId)}`);
@@ -184,7 +248,8 @@ export class BoardGateway implements OnGatewayConnection, OnModuleInit {
   }
 
   @SubscribeMessage('user:join')
-  handleJoinUser(@ConnectedSocket() client: Socket) {
+  async handleJoinUser(@ConnectedSocket() client: Socket) {
+    await client.data?.authReady;
     const user = client.data?.user;
     if (user?.id) {
       client.join(`user:${user.id}`);

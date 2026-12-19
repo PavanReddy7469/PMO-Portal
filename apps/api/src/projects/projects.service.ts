@@ -3,8 +3,10 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Inject,
   NotFoundException,
   Optional,
+  forwardRef,
 } from '@nestjs/common';
 import { AircraftType, AppRole, TaskStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -12,6 +14,7 @@ import { AuditService } from '../common/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { assertNotBackdated } from '../common/date.util';
 import { AuthenticatedUser } from '../auth/roles.decorator';
+import { BoardGateway } from '../realtime/board.gateway';
 import {
   canPerformAction,
   DEFAULT_PROJECT_COLUMNS,
@@ -50,6 +53,8 @@ export class ProjectsService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     @Optional() private readonly notifications?: NotificationsService,
+    @Inject(forwardRef(() => BoardGateway))
+    private readonly gateway?: BoardGateway,
   ) {}
 
   async getProjectRole(
@@ -432,6 +437,11 @@ export class ProjectsService {
       metadata: input as unknown as Record<string, unknown>,
     });
 
+    // A project that became private must stop streaming to non-members
+    if (input.isPrivate === true && !existing.isPrivate) {
+      await this.gateway?.revalidateProjectRoom(projectId);
+    }
+
     return updated;
   }
 
@@ -646,6 +656,8 @@ export class ProjectsService {
     await this.prisma.projectMember.delete({
       where: { projectId_userId: { projectId, userId: targetUserId } },
     });
+    // Stop live project events for the removed member's open sockets
+    await this.gateway?.removeUserFromProject(targetUserId, projectId);
 
     await this.audit.log({
       actorId: actor.id,

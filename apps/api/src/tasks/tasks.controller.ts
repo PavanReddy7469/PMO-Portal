@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common';
 import { SubtaskStatus, TaskStatus } from '@prisma/client';
 import {
+  ArrayMaxSize,
   IsArray,
   IsEnum,
   IsInt,
@@ -77,6 +78,7 @@ class CreateTaskDto {
   @IsOptional()
   @IsArray()
   @IsString({ each: true })
+  @ArrayMaxSize(50)
   @MaxLength(50, { each: true })
   tags?: string[];
 }
@@ -134,6 +136,7 @@ class UpdateTaskDto {
   @IsOptional()
   @IsArray()
   @IsString({ each: true })
+  @ArrayMaxSize(50)
   @MaxLength(50, { each: true })
   tags?: string[];
 }
@@ -146,10 +149,12 @@ class ChangeStatusDto {
 class CreateSubtaskDto {
   @IsString()
   @IsNotEmpty()
+  @MaxLength(500)
   title!: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(20000)
   description?: string;
 
   @IsOptional()
@@ -168,10 +173,13 @@ class CreateSubtaskDto {
 class UpdateSubtaskDto {
   @IsOptional()
   @IsString()
+  @IsNotEmpty()
+  @MaxLength(500)
   title?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(20000)
   description?: string | null;
 
   @IsOptional()
@@ -194,6 +202,7 @@ class UpdateSubtaskDto {
 class AddCommentDto {
   @IsString()
   @IsNotEmpty()
+  @MaxLength(20000)
   content!: string;
 }
 

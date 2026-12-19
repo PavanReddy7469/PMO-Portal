@@ -36,6 +36,9 @@ services:
     env_file:
       - .env
     environment:
+      # Caddy proxies to api:3001; pin it so a dev PORT in .env cannot cause a 502
+      PORT: "3001"
+      NODE_ENV: production
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
       TRUST_PROXY: ${TRUST_PROXY:-true}
     volumes:

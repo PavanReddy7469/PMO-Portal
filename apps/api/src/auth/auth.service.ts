@@ -19,6 +19,12 @@ const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 const API_TOKEN_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90 days
 const MAX_LOGIN_ATTEMPTS = 5;
 const LOCKOUT_WINDOW_MS = 15 * 60 * 1000;
+// F-06: failed sign-ins from one network (IP) within the lockout window before
+// that network is restricted to accounts that have signed in from it before.
+// Accounts already known on that IP are never blocked by this counter (DA-04).
+export const MAX_IP_FAILURES = 20;
+const KNOWN_IP_LOOKBACK_MS = 90 * 24 * 60 * 60 * 1000;
+const MAX_TWO_FACTOR_ATTEMPTS = 5;
 const DUMMY_ARGON2_HASH =
   '$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHRmb3JkdW1teQ$q4l+0n0V7R9zV6O+hX6o9oW4c7nK2K1fN1u4mQ3lL8Y';
 
@@ -36,12 +42,31 @@ const COMMON_WEAK_PASSWORDS = new Set([
   'changeme1234',
 ]);
 
+/**
+ * Returns a problem description when TWO_FACTOR_ENCRYPTION_KEY is unsafe for
+ * production (missing, the .env.example placeholder, or shorter than 32 chars).
+ */
+export function twoFactorKeyProblem(): string | null {
+  const raw = process.env.TWO_FACTOR_ENCRYPTION_KEY;
+  if (!raw) return 'TWO_FACTOR_ENCRYPTION_KEY is not set.';
+  if (raw.startsWith('change-me')) {
+    return 'TWO_FACTOR_ENCRYPTION_KEY still has the .env.example placeholder value.';
+  }
+  if (raw.length < 32) {
+    return 'TWO_FACTOR_ENCRYPTION_KEY must be at least 32 characters.';
+  }
+  return null;
+}
+
 function getTwoFactorKey(): Buffer {
-  const raw =
-    process.env.TWO_FACTOR_ENCRYPTION_KEY ||
-    process.env.HEALTHCHECK_TOKEN ||
-    'superbee-dev-2fa-key';
-  return crypto.createHash('sha256').update(raw).digest();
+  const raw = process.env.TWO_FACTOR_ENCRYPTION_KEY;
+  if (!raw && process.env.NODE_ENV === 'production') {
+    throw new Error('TWO_FACTOR_ENCRYPTION_KEY must be set in production.');
+  }
+  return crypto
+    .createHash('sha256')
+    .update(raw || process.env.HEALTHCHECK_TOKEN || 'superbee-dev-2fa-key')
+    .digest();
 }
 
 export function encryptTwoFactorSecret(plainSecret: string): string {
@@ -186,6 +211,10 @@ export class AuthService {
     string,
     { count: number; resetAt: number }
   >();
+  private readonly ipFailures = new Map<
+    string,
+    { count: number; resetAt: number }
+  >();
   private readonly redis: Redis | null = null;
 
   private gateway: BoardGateway | null = null;
@@ -283,6 +312,71 @@ export class AuthService {
     }
   }
 
+  /** F-06: count a failed sign-in against the source network. */
+  private async recordIpFailure(ip: string): Promise<void> {
+    if (this.redis && this.redis.status === 'ready') {
+      try {
+        const rKey = `rlip:${ip}`;
+        const count = await this.redis.incr(rKey);
+        if (count === 1) {
+          await this.redis.pexpire(rKey, LOCKOUT_WINDOW_MS);
+        }
+        return;
+      } catch {
+        // fall through to in-memory counter
+      }
+    }
+    const now = Date.now();
+    if (this.ipFailures.size >= 200) {
+      for (const [k, v] of this.ipFailures.entries()) {
+        if (v.resetAt <= now) this.ipFailures.delete(k);
+      }
+    }
+    const entry = this.ipFailures.get(ip);
+    if (!entry || entry.resetAt <= now) {
+      this.ipFailures.set(ip, { count: 1, resetAt: now + LOCKOUT_WINDOW_MS });
+    } else {
+      entry.count += 1;
+    }
+  }
+
+  private async getIpFailures(ip: string): Promise<number> {
+    if (this.redis && this.redis.status === 'ready') {
+      try {
+        const v = await this.redis.get(`rlip:${ip}`);
+        return Number(v) || 0;
+      } catch {
+        // fall through
+      }
+    }
+    const entry = this.ipFailures.get(ip);
+    if (!entry || entry.resetAt <= Date.now()) return 0;
+    return entry.count;
+  }
+
+  /** True when this user has an active session or a recent successful login from this IP. */
+  private async isKnownLoginIp(userId: number, ip: string): Promise<boolean> {
+    try {
+      const session = await this.prisma.session.findFirst({
+        where: { userId, ipAddress: ip },
+        select: { id: true },
+      });
+      if (session) return true;
+      const login = await this.prisma.auditLog.findFirst({
+        where: {
+          actorId: userId,
+          action: 'AUTH_LOGIN',
+          createdAt: { gte: new Date(Date.now() - KNOWN_IP_LOOKBACK_MS) },
+          metadata: { path: ['ipAddress'], equals: ip },
+        },
+        select: { id: true },
+      });
+      return Boolean(login);
+    } catch {
+      return false;
+    }
+  }
+
   private async clearFailures(key: string): Promise<void> {
     this.failedAttempts.delete(key);
     if (this.redis && this.redis.status === 'ready') {
@@ -298,7 +392,8 @@ export class AuthService {
     totpCode?: string,
   ) {
     const normalized = usernameOrEmail.trim().toLowerCase();
-    const rateKey = `${normalized}:${ipAddress ?? 'local'}`;
+    const ipKey = ipAddress ?? 'local';
+    const rateKey = `${normalized}:${ipKey}`;
     await this.reserveLoginAttempt(rateKey, MAX_LOGIN_ATTEMPTS);
 
     const user = await this.prisma.user.findFirst({
@@ -307,8 +402,30 @@ export class AuthService {
       },
     });
 
+    // F-06: password-spraying guard. Once a network has too many failures, only
+    // accounts that have signed in from that network before may keep trying.
+    // Known accounts are still protected by the per-account lockout above.
+    if ((await this.getIpFailures(ipKey)) >= MAX_IP_FAILURES) {
+      const known =
+        user && user.isActive ? await this.isKnownLoginIp(user.id, ipKey) : false;
+      if (!known) {
+        await argon2.verify(DUMMY_ARGON2_HASH, password).catch(() => false);
+        await this.audit.log({
+          actorId: user?.id,
+          action: 'AUTH_LOGIN_THROTTLED_IP',
+          entityType: 'User',
+          entityId: user?.id ?? normalized,
+          metadata: { username: normalized, ipAddress, userAgent },
+        });
+        throw new ForbiddenException(
+          'Too many failed sign-in attempts from your network. Please try again in 15 minutes.',
+        );
+      }
+    }
+
     if (!user || !user.isActive) {
       await argon2.verify(DUMMY_ARGON2_HASH, password).catch(() => false);
+      await this.recordIpFailure(ipKey);
       await this.audit.log({
         action: 'AUTH_LOGIN_FAILED',
         entityType: 'User',
@@ -320,6 +437,7 @@ export class AuthService {
 
     const valid = await this.verifyPassword(user.passwordHash, password);
     if (!valid) {
+      await this.recordIpFailure(ipKey);
       await this.audit.log({
         actorId: user.id,
         action: 'AUTH_LOGIN_FAILED',
@@ -339,6 +457,7 @@ export class AuthService {
           user.twoFactorLastStep !== undefined &&
           matchedStep <= user.twoFactorLastStep)
       ) {
+        await this.recordIpFailure(ipKey);
         await this.audit.log({
           actorId: user.id,
           action: 'AUTH_2FA_FAILED',
@@ -518,11 +637,14 @@ export class AuthService {
     if (!user || !user.twoFactorSecret) {
       throw new BadRequestException('Run 2FA setup first.');
     }
+    const attemptKey = `2fa:${userId}`;
+    await this.reserveLoginAttempt(attemptKey, MAX_TWO_FACTOR_ATTEMPTS);
     const plainSecret = decryptTwoFactorSecret(user.twoFactorSecret);
     const matchedStep = matchTotpStep(plainSecret, totpCode);
     if (matchedStep === null) {
       throw new BadRequestException('Invalid verification code.');
     }
+    await this.clearFailures(attemptKey);
     await this.prisma.user.update({
       where: { id: userId },
       data: { twoFactorEnabled: true, twoFactorLastStep: matchedStep },
@@ -541,10 +663,20 @@ export class AuthService {
     if (!user || !user.twoFactorEnabled || !user.twoFactorSecret) {
       throw new BadRequestException('Two-factor authentication is not enabled.');
     }
+    const attemptKey = `2fa:${userId}`;
+    await this.reserveLoginAttempt(attemptKey, MAX_TWO_FACTOR_ATTEMPTS);
     const plainSecret = decryptTwoFactorSecret(user.twoFactorSecret);
-    if (matchTotpStep(plainSecret, totpCode) === null) {
-      throw new BadRequestException('Invalid verification code.');
+    const matchedStep = matchTotpStep(plainSecret, totpCode);
+    // Reject codes from a time step that was already used (replay protection, DA-12)
+    if (
+      matchedStep === null ||
+      (user.twoFactorLastStep !== null &&
+        user.twoFactorLastStep !== undefined &&
+        matchedStep <= user.twoFactorLastStep)
+    ) {
+      throw new BadRequestException('Invalid or already-used verification code.');
     }
+    await this.clearFailures(attemptKey);
     await this.prisma.user.update({
       where: { id: userId },
       data: {

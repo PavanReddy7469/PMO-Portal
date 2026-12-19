@@ -174,6 +174,9 @@ export class UsersService {
     if (input.isActive === false) {
       await this.prisma.session.deleteMany({ where: { userId } });
       this.authService.disconnectUser(userId);
+    } else if (input.appRole !== undefined) {
+      // Live sockets carry the role from connect time; force a fresh handshake
+      this.authService.disconnectUser(userId);
     }
 
     await this.audit.log({
