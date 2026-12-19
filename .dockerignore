@@ -1,0 +1,14 @@
+# Keep local/dev artifacts out of Docker build contexts.
+# Images install their own dependencies (npm ci) and get settings from compose.
+**/node_modules
+**/dist
+.env
+.env.*
+!.env.example
+.git
+storage
+**/storage
+test-results
+playwright-report
+debug.log
+*.log

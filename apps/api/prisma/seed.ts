@@ -1,3 +1,4 @@
+import '../src/load-env';
 import { PrismaClient, AppRole, AircraftType, TaskStatus } from '@prisma/client';
 import * as argon2 from 'argon2';
 import * as crypto from 'crypto';

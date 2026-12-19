@@ -1,3 +1,5 @@
+// Must be the first import: loads the local .env before any module reads process.env
+import './load-env';
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import cookieParser from 'cookie-parser';
