@@ -3,6 +3,7 @@ import {
   UnauthorizedException,
   ForbiddenException,
   BadRequestException,
+  Optional,
 } from '@nestjs/common';
 import * as crypto from 'crypto';
 import * as argon2 from 'argon2';
@@ -12,14 +13,61 @@ import { ApiTokenScope } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../common/audit.service';
 import { formatUserDisplayName } from '@superbee/shared';
+import type { BoardGateway } from '../realtime/board.gateway';
 
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 const API_TOKEN_TTL_MS = 90 * 24 * 60 * 60 * 1000; // 90 days
 const MAX_LOGIN_ATTEMPTS = 5;
-const MAX_IP_ATTEMPTS = 20;
 const LOCKOUT_WINDOW_MS = 15 * 60 * 1000;
 const DUMMY_ARGON2_HASH =
   '$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHRmb3JkdW1teQ$q4l+0n0V7R9zV6O+hX6o9oW4c7nK2K1fN1u4mQ3lL8Y';
+
+const COMMON_WEAK_PASSWORDS = new Set([
+  'password',
+  'password123',
+  'password1234',
+  '123456789012',
+  'qwerty123456',
+  'superbee2026',
+  'superbee@2026',
+  'admin1234567',
+  'letmein12345',
+  'welcome12345',
+  'changeme1234',
+]);
+
+function getTwoFactorKey(): Buffer {
+  const raw =
+    process.env.TWO_FACTOR_ENCRYPTION_KEY ||
+    process.env.HEALTHCHECK_TOKEN ||
+    'superbee-dev-2fa-key';
+  return crypto.createHash('sha256').update(raw).digest();
+}
+
+export function encryptTwoFactorSecret(plainSecret: string): string {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', getTwoFactorKey(), iv);
+  const encrypted = Buffer.concat([
+    cipher.update(plainSecret, 'utf8'),
+    cipher.final(),
+  ]);
+  const tag = cipher.getAuthTag();
+  return `enc:v1:${iv.toString('base64')}:${tag.toString('base64')}:${encrypted.toString('base64')}`;
+}
+
+export function decryptTwoFactorSecret(stored: string): string {
+  if (!stored.startsWith('enc:v1:')) return stored;
+  const parts = stored.split(':');
+  if (parts.length !== 5) {
+    throw new UnauthorizedException('Invalid 2FA secret format.');
+  }
+  const iv = Buffer.from(parts[2], 'base64');
+  const tag = Buffer.from(parts[3], 'base64');
+  const data = Buffer.from(parts[4], 'base64');
+  const decipher = crypto.createDecipheriv('aes-256-gcm', getTwoFactorKey(), iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
+}
 
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
@@ -74,24 +122,34 @@ export function generateTotpCode(secret: string, counter: number): string {
   return String(code % 1_000_000).padStart(6, '0');
 }
 
+export function matchTotpStep(
+  secret: string,
+  code: string,
+  windowSteps = 1,
+  nowMs = Date.now(),
+): number | null {
+  const cleanCode = (code ?? '').trim();
+  if (!/^\d{6}$/.test(cleanCode)) return null;
+  const currentStep = Math.floor(nowMs / 1000 / 30);
+  const codeBuf = Buffer.from(cleanCode, 'utf8');
+  for (let delta = -windowSteps; delta <= windowSteps; delta += 1) {
+    const step = currentStep + delta;
+    const expected = generateTotpCode(secret, step);
+    const expBuf = Buffer.from(expected, 'utf8');
+    if (crypto.timingSafeEqual(codeBuf, expBuf)) {
+      return step;
+    }
+  }
+  return null;
+}
+
 export function verifyTotpCode(
   secret: string,
   code: string,
   windowSteps = 1,
   nowMs = Date.now(),
 ): boolean {
-  const cleanCode = (code ?? '').trim();
-  if (!/^\d{6}$/.test(cleanCode)) return false;
-  const currentStep = Math.floor(nowMs / 1000 / 30);
-  const codeBuf = Buffer.from(cleanCode, 'utf8');
-  for (let delta = -windowSteps; delta <= windowSteps; delta += 1) {
-    const expected = generateTotpCode(secret, currentStep + delta);
-    const expBuf = Buffer.from(expected, 'utf8');
-    if (crypto.timingSafeEqual(codeBuf, expBuf)) {
-      return true;
-    }
-  }
-  return false;
+  return matchTotpStep(secret, code, windowSteps, nowMs) !== null;
 }
 
 export function hashToken(raw: string): string {
@@ -99,9 +157,9 @@ export function hashToken(raw: string): string {
 }
 
 export function validatePasswordStrength(plain: string): void {
-  if (!plain || plain.length < 8) {
+  if (!plain || plain.length < 12) {
     throw new BadRequestException(
-      'Password must be at least 8 characters long.',
+      'Password must be at least 12 characters long.',
     );
   }
   if (plain.length > 128) {
@@ -114,6 +172,12 @@ export function validatePasswordStrength(plain: string): void {
       'Password must include at least one letter and one number or symbol.',
     );
   }
+  const lowered = plain.toLowerCase();
+  if (COMMON_WEAK_PASSWORDS.has(lowered) || /(.)\1{3,}/.test(lowered)) {
+    throw new BadRequestException(
+      'Password is too common or contains repeated characters.',
+    );
+  }
 }
 
 @Injectable()
@@ -124,12 +188,18 @@ export class AuthService {
   >();
   private readonly redis: Redis | null = null;
 
+  private gateway: BoardGateway | null = null;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
   ) {
-    const redisUrl = process.env.REDIS_URL;
-    if (redisUrl) {
+    const redisUrl =
+      process.env.REDIS_URL ||
+      (process.env.REDIS_HOST
+        ? `redis://${process.env.REDIS_HOST}:${process.env.REDIS_PORT || 6379}`
+        : '');
+    if (redisUrl && process.env.NODE_ENV !== 'test') {
       this.redis = new Redis(redisUrl, {
         connectTimeout: 1000,
         maxRetriesPerRequest: 1,
@@ -141,6 +211,14 @@ export class AuthService {
       });
       void this.redis.connect().catch(() => undefined);
     }
+  }
+
+  registerGateway(gateway: BoardGateway): void {
+    this.gateway = gateway;
+  }
+
+  disconnectUser(userId: number): void {
+    this.gateway?.disconnectUser(userId);
   }
 
   async verifyPassword(hash: string, plain: string): Promise<boolean> {
@@ -166,14 +244,18 @@ export class AuthService {
     }
   }
 
-  private async checkRateLimit(
+  private async reserveLoginAttempt(
     key: string,
     maxAttempts = MAX_LOGIN_ATTEMPTS,
   ): Promise<void> {
     if (this.redis && this.redis.status === 'ready') {
       try {
-        const count = Number((await this.redis.get(`rl:${key}`)) ?? 0);
-        if (count >= maxAttempts) {
+        const rKey = `rl:${key}`;
+        const count = await this.redis.incr(rKey);
+        if (count === 1) {
+          await this.redis.pexpire(rKey, LOCKOUT_WINDOW_MS);
+        }
+        if (count > maxAttempts) {
           throw new ForbiddenException(
             'Too many failed login attempts. Please try again in 15 minutes.',
           );
@@ -183,41 +265,21 @@ export class AuthService {
         if (err instanceof ForbiddenException) throw err;
       }
     }
-    const entry = this.failedAttempts.get(key);
     const now = Date.now();
     this.pruneExpiredFailures(now);
-    if (entry && entry.resetAt > now && entry.count >= maxAttempts) {
-      throw new ForbiddenException(
-        'Too many failed login attempts. Please try again in 15 minutes.',
-      );
-    }
-    if (entry && entry.resetAt <= now) {
-      this.failedAttempts.delete(key);
-    }
-  }
-
-  private async recordFailure(key: string): Promise<void> {
-    if (this.redis && this.redis.status === 'ready') {
-      try {
-        const rKey = `rl:${key}`;
-        const count = await this.redis.incr(rKey);
-        if (count === 1) {
-          await this.redis.pexpire(rKey, LOCKOUT_WINDOW_MS);
-        }
-        return;
-      } catch {
-        // fallback below
-      }
-    }
-    const now = Date.now();
     const entry = this.failedAttempts.get(key);
     if (!entry || entry.resetAt <= now) {
       this.failedAttempts.set(key, {
         count: 1,
         resetAt: now + LOCKOUT_WINDOW_MS,
       });
-    } else {
-      entry.count += 1;
+      return;
+    }
+    entry.count += 1;
+    if (entry.count > maxAttempts) {
+      throw new ForbiddenException(
+        'Too many failed login attempts. Please try again in 15 minutes.',
+      );
     }
   }
 
@@ -236,10 +298,8 @@ export class AuthService {
     totpCode?: string,
   ) {
     const normalized = usernameOrEmail.trim().toLowerCase();
-    const ipKey = `ip:${ipAddress ?? 'local'}`;
     const rateKey = `${normalized}:${ipAddress ?? 'local'}`;
-    await this.checkRateLimit(ipKey, MAX_IP_ATTEMPTS);
-    await this.checkRateLimit(rateKey, MAX_LOGIN_ATTEMPTS);
+    await this.reserveLoginAttempt(rateKey, MAX_LOGIN_ATTEMPTS);
 
     const user = await this.prisma.user.findFirst({
       where: {
@@ -249,8 +309,6 @@ export class AuthService {
 
     if (!user || !user.isActive) {
       await argon2.verify(DUMMY_ARGON2_HASH, password).catch(() => false);
-      await this.recordFailure(rateKey);
-      await this.recordFailure(ipKey);
       await this.audit.log({
         action: 'AUTH_LOGIN_FAILED',
         entityType: 'User',
@@ -262,8 +320,6 @@ export class AuthService {
 
     const valid = await this.verifyPassword(user.passwordHash, password);
     if (!valid) {
-      await this.recordFailure(rateKey);
-      await this.recordFailure(ipKey);
       await this.audit.log({
         actorId: user.id,
         action: 'AUTH_LOGIN_FAILED',
@@ -275,9 +331,14 @@ export class AuthService {
     }
 
     if (user.twoFactorEnabled && user.twoFactorSecret) {
-      if (!totpCode || !verifyTotpCode(user.twoFactorSecret, totpCode)) {
-        await this.recordFailure(rateKey);
-        await this.recordFailure(ipKey);
+      const plainSecret = decryptTwoFactorSecret(user.twoFactorSecret);
+      const matchedStep = totpCode ? matchTotpStep(plainSecret, totpCode) : null;
+      if (
+        matchedStep === null ||
+        (user.twoFactorLastStep !== null &&
+          user.twoFactorLastStep !== undefined &&
+          matchedStep <= user.twoFactorLastStep)
+      ) {
         await this.audit.log({
           actorId: user.id,
           action: 'AUTH_2FA_FAILED',
@@ -287,10 +348,14 @@ export class AuthService {
         });
         throw new UnauthorizedException(
           totpCode
-            ? 'Invalid two-factor authentication code.'
+            ? 'Invalid or already-used two-factor authentication code.'
             : 'Two-factor authentication code required.',
         );
       }
+      await this.prisma.user.update({
+        where: { id: user.id },
+        data: { twoFactorLastStep: matchedStep },
+      });
     }
 
     await this.clearFailures(rateKey);
@@ -345,6 +410,7 @@ export class AuthService {
       });
     }
     if (actorId) {
+      this.gateway?.disconnectUser(actorId);
       await this.audit.log({
         actorId,
         action: 'AUTH_LOGOUT',
@@ -410,6 +476,7 @@ export class AuthService {
       }),
     ]);
 
+    this.gateway?.disconnectUser(userId);
     await this.audit.log({
       actorId: userId,
       action: 'AUTH_PASSWORD_CHANGED',
@@ -424,10 +491,19 @@ export class AuthService {
   async setupTwoFactor(userId: number) {
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
     if (!user || !user.isActive) throw new UnauthorizedException();
+    if (user.twoFactorEnabled) {
+      throw new BadRequestException(
+        'Two-factor authentication is already enabled. Disable it first before re-enrolling.',
+      );
+    }
     const secret = generateBase32Secret();
     await this.prisma.user.update({
       where: { id: userId },
-      data: { twoFactorSecret: secret, twoFactorEnabled: false },
+      data: {
+        twoFactorSecret: encryptTwoFactorSecret(secret),
+        twoFactorEnabled: false,
+        twoFactorLastStep: null,
+      },
     });
     const issuer = encodeURIComponent('SUPERBEE PMO');
     const account = encodeURIComponent(user.username);
@@ -442,12 +518,14 @@ export class AuthService {
     if (!user || !user.twoFactorSecret) {
       throw new BadRequestException('Run 2FA setup first.');
     }
-    if (!verifyTotpCode(user.twoFactorSecret, totpCode)) {
+    const plainSecret = decryptTwoFactorSecret(user.twoFactorSecret);
+    const matchedStep = matchTotpStep(plainSecret, totpCode);
+    if (matchedStep === null) {
       throw new BadRequestException('Invalid verification code.');
     }
     await this.prisma.user.update({
       where: { id: userId },
-      data: { twoFactorEnabled: true },
+      data: { twoFactorEnabled: true, twoFactorLastStep: matchedStep },
     });
     await this.audit.log({
       actorId: userId,
@@ -463,12 +541,17 @@ export class AuthService {
     if (!user || !user.twoFactorEnabled || !user.twoFactorSecret) {
       throw new BadRequestException('Two-factor authentication is not enabled.');
     }
-    if (!verifyTotpCode(user.twoFactorSecret, totpCode)) {
+    const plainSecret = decryptTwoFactorSecret(user.twoFactorSecret);
+    if (matchTotpStep(plainSecret, totpCode) === null) {
       throw new BadRequestException('Invalid verification code.');
     }
     await this.prisma.user.update({
       where: { id: userId },
-      data: { twoFactorEnabled: false, twoFactorSecret: null },
+      data: {
+        twoFactorEnabled: false,
+        twoFactorSecret: null,
+        twoFactorLastStep: null,
+      },
     });
     await this.audit.log({
       actorId: userId,
@@ -511,6 +594,7 @@ export class AuthService {
     await this.prisma.session.deleteMany({
       where: { id: sessionId, userId },
     });
+    this.gateway?.disconnectUser(userId);
     await this.audit.log({
       actorId: userId,
       action: 'AUTH_SESSION_REVOKED',
@@ -522,6 +606,7 @@ export class AuthService {
 
   async revokeAllSessions(userId: number) {
     await this.prisma.session.deleteMany({ where: { userId } });
+    this.gateway?.disconnectUser(userId);
     await this.audit.log({
       actorId: userId,
       action: 'AUTH_SESSIONS_REVOKED_ALL',

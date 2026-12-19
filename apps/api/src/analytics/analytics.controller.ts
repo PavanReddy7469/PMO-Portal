@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Controller,
   Get,
   Param,
@@ -68,11 +69,19 @@ export class AnalyticsController {
     @Query('take') take?: string,
     @Query('skip') skip?: string,
   ) {
+    const parseIntParam = (val: string | undefined, name: string) => {
+      if (val === undefined || val === '') return undefined;
+      const n = Number(val);
+      if (!Number.isInteger(n) || n < 0) {
+        throw new BadRequestException(`Invalid ${name} query parameter.`);
+      }
+      return n;
+    };
     return this.analytics.listAuditLogs(user, {
       action: action || undefined,
-      actorId: actorId ? Number(actorId) : undefined,
-      take: take ? Number(take) : undefined,
-      skip: skip ? Number(skip) : undefined,
+      actorId: parseIntParam(actorId, 'actorId'),
+      take: parseIntParam(take, 'take'),
+      skip: parseIntParam(skip, 'skip'),
     });
   }
 }

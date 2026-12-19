@@ -77,6 +77,7 @@ model User {
   isLdap                 Boolean                @default(false) @map("is_ldap")
   twoFactorEnabled       Boolean                @default(false) @map("two_factor_enabled")
   twoFactorSecret        String?                @map("two_factor_secret")
+  twoFactorLastStep      Int?                   @map("two_factor_last_step")
   notificationPreference NotificationPreference @default(EMAIL) @map("notification_preference")
   createdAt              DateTime               @default(now()) @map("created_at")
   updatedAt              DateTime               @updatedAt @map("updated_at")

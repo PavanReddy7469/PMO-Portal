@@ -228,14 +228,43 @@ export class DeliverablesService {
       );
     }
 
-    const updated = await this.prisma.completionReport.update({
-      where: { id: reportId },
-      data: {
-        status: DeliverableStatus.APPROVED,
-        reviewerId: user.id,
-        reviewedAt: new Date(),
-      },
-    });
+    if (report.submitterId === user.id) {
+      throw new ForbiddenException(
+        'You cannot approve your own completion report.',
+      );
+    }
+    if (report.status !== DeliverableStatus.PENDING) {
+      throw new BadRequestException(
+        `Completion report is already ${report.status.toLowerCase()}.`,
+      );
+    }
+
+    const hasUpdateMany =
+      typeof (this.prisma.completionReport as any).updateMany === 'function';
+    if (hasUpdateMany) {
+      const res = await this.prisma.completionReport.updateMany({
+        where: { id: reportId, status: DeliverableStatus.PENDING },
+        data: {
+          status: DeliverableStatus.APPROVED,
+          reviewerId: user.id,
+          reviewedAt: new Date(),
+        },
+      });
+      if (res.count === 0) {
+        throw new BadRequestException('Completion report was already reviewed.');
+      }
+    }
+
+    const updated = hasUpdateMany
+      ? await this.prisma.completionReport.findUnique({ where: { id: reportId } })
+      : await this.prisma.completionReport.update({
+          where: { id: reportId },
+          data: {
+            status: DeliverableStatus.APPROVED,
+            reviewerId: user.id,
+            reviewedAt: new Date(),
+          },
+        });
 
     // Close the task (triggers BR-13 priority shift)
     await this.tasksService.changeStatus(
@@ -303,15 +332,45 @@ export class DeliverablesService {
       );
     }
 
-    const updated = await this.prisma.completionReport.update({
-      where: { id: reportId },
-      data: {
-        status: DeliverableStatus.REJECTED,
-        reviewerId: user.id,
-        reviewNote: reviewNote.trim(),
-        reviewedAt: new Date(),
-      },
-    });
+    if (report.submitterId === user.id) {
+      throw new ForbiddenException(
+        'You cannot reject your own completion report.',
+      );
+    }
+    if (report.status !== DeliverableStatus.PENDING) {
+      throw new BadRequestException(
+        `Completion report is already ${report.status.toLowerCase()}.`,
+      );
+    }
+
+    const hasUpdateMany =
+      typeof (this.prisma.completionReport as any).updateMany === 'function';
+    if (hasUpdateMany) {
+      const res = await this.prisma.completionReport.updateMany({
+        where: { id: reportId, status: DeliverableStatus.PENDING },
+        data: {
+          status: DeliverableStatus.REJECTED,
+          reviewerId: user.id,
+          reviewNote: reviewNote.trim(),
+          reviewedAt: new Date(),
+        },
+      });
+      if (res.count === 0) {
+        throw new BadRequestException('Completion report was already reviewed.');
+      }
+    }
+
+    const updated = hasUpdateMany
+      ? await this.prisma.completionReport.findUnique({ where: { id: reportId } })
+      : await this.prisma.completionReport.update({
+          where: { id: reportId },
+          data: {
+            status: DeliverableStatus.REJECTED,
+            reviewerId: user.id,
+            reviewNote: reviewNote.trim(),
+            reviewedAt: new Date(),
+          },
+        });
 
     const otherApproved = await this.prisma.completionReport.findFirst({
       where: {

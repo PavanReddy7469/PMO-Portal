@@ -9,6 +9,8 @@ import { AppRole, ApiTokenScope } from '@prisma/client';
 import { FilesService, sanitizeFilename } from '../src/files/files.service';
 import {
   AuthService,
+  decryptTwoFactorSecret,
+  encryptTwoFactorSecret,
   generateTotpCode,
   hashToken,
   validatePasswordStrength,
@@ -297,5 +299,56 @@ describe('Security Audit Hardening Suite', () => {
     expect(rows[0].email).toBeNull();
     expect(rows[0].appRole).toBeNull();
     expect(rows[0].isActive).toBeNull();
+  });
+
+  it('hardens 2FA setup, encrypts secrets, blocks parallel login spray bypass, and checks WS origin (DA-01, DA-04, DA-05, DA-13, DA-14, DA-18)', async () => {
+    const enc = encryptTwoFactorSecret('JBSWY3DPEHPK3PXP');
+    expect(enc.startsWith('enc:v1:')).toBe(true);
+    expect(decryptTwoFactorSecret(enc)).toBe('JBSWY3DPEHPK3PXP');
+
+    expect(() => validatePasswordStrength('aaaaaaa1')).toThrow(BadRequestException);
+    expect(() => validatePasswordStrength('123456789012')).toThrow(
+      BadRequestException,
+    );
+
+    const prisma: any = {
+      user: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: 1,
+          username: 'pavan',
+          isActive: true,
+          twoFactorEnabled: true,
+        }),
+        findFirst: vi.fn().mockResolvedValue(null),
+      },
+    };
+    const auth = new AuthService(prisma, { log: vi.fn() } as any);
+    await expect(auth.setupTwoFactor(1)).rejects.toThrow(BadRequestException);
+
+    // Parallel brute force on same account+IP blocks after 5, while another account succeeds/isn't locked
+    const results = await Promise.allSettled(
+      Array.from({ length: 10 }, () =>
+        auth.login('target', 'WrongPass1234!', 'ua', '10.0.0.1'),
+      ),
+    );
+    const forbidden = results.filter(
+      (r) => r.status === 'rejected' && r.reason instanceof ForbiddenException,
+    );
+    expect(forbidden.length).toBe(5);
+    await expect(
+      auth.login('other_user', 'WrongPass1234!', 'ua', '10.0.0.1'),
+    ).rejects.toThrow('Invalid username or password.');
+
+    const gateway = new BoardGateway(prisma, { assertProjectAccess: vi.fn() } as any);
+    const disconnect = vi.fn();
+    await gateway.handleConnection({
+      handshake: {
+        headers: { origin: 'https://evil.example', host: 'localhost:3002' },
+        auth: {},
+      },
+      data: {},
+      disconnect,
+    } as any);
+    expect(disconnect).toHaveBeenCalledWith(true);
   });
 });

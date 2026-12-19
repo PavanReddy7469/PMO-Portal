@@ -149,14 +149,38 @@ export class TimesheetsService {
       note: string | null;
     }> = [];
 
-    for (const item of entries) {
-      if (!validTaskIds.has(item.taskId)) continue;
-      const workDate = new Date(`${item.workDate.slice(0, 10)}T00:00:00.000Z`);
-      const ms = workDate.getTime();
-      if (Number.isNaN(ms) || ms < weekStartMs || ms > weekEndMs) continue;
+    const dailyTotals = new Map<string, number>();
 
-      const hours = parseTimesheetHours(item.hours);
-      if (hours <= 0) continue;
+    for (const item of entries) {
+      if (!validTaskIds.has(item.taskId)) {
+        throw new BadRequestException(
+          `Task ${item.taskId} does not belong to this project.`,
+        );
+      }
+      const dateStr = String(item.workDate || '').slice(0, 10);
+      const workDate = new Date(`${dateStr}T00:00:00.000Z`);
+      const ms = workDate.getTime();
+      if (Number.isNaN(ms) || ms < weekStartMs || ms > weekEndMs) {
+        throw new BadRequestException(
+          `Work date ${item.workDate} is outside the selected timesheet week.`,
+        );
+      }
+
+      const rawStr = String(item.hours).trim().replace(',', '.');
+      const rawNum = Number(rawStr);
+      if (!Number.isFinite(rawNum) || rawNum <= 0 || rawNum > 24) {
+        throw new BadRequestException(
+          'Timesheet hours must be greater than 0 and at most 24 per entry.',
+        );
+      }
+      const hours = Math.round(rawNum * 100) / 100;
+      const dayTotal = (dailyTotals.get(dateStr) ?? 0) + hours;
+      if (dayTotal > 24) {
+        throw new BadRequestException(
+          `Total logged hours for ${dateStr} cannot exceed 24 hours.`,
+        );
+      }
+      dailyTotals.set(dateStr, dayTotal);
 
       validEntries.push({
         timesheetId: sheet.id,
@@ -166,7 +190,7 @@ export class TimesheetsService {
         workDate,
         hours,
         billable: item.billable ?? true,
-        note: item.note?.trim() || null,
+        note: item.note?.trim().slice(0, 500) || null,
       });
     }
 

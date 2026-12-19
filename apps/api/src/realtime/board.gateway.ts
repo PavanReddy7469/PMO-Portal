@@ -1,4 +1,4 @@
-import { Optional } from '@nestjs/common';
+import { forwardRef, Inject, OnModuleInit, Optional } from '@nestjs/common';
 import {
   ConnectedSocket,
   MessageBody,
@@ -10,7 +10,7 @@ import {
 import { Server, Socket } from 'socket.io';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectsService } from '../projects/projects.service';
-import { hashToken } from '../auth/auth.service';
+import { AuthService, hashToken } from '../auth/auth.service';
 import { SESSION_COOKIE_NAME } from '../auth/auth.guard';
 
 function parseCookieValue(cookieHeader: string | undefined, name: string): string | null {
@@ -32,14 +32,60 @@ function parseCookieValue(cookieHeader: string | undefined, name: string): strin
     credentials: true,
   },
 })
-export class BoardGateway implements OnGatewayConnection {
+export class BoardGateway implements OnGatewayConnection, OnModuleInit {
   @WebSocketServer()
   server!: Server;
 
   constructor(
     @Optional() private readonly prisma?: PrismaService,
-    @Optional() private readonly projectsService?: ProjectsService,
+    @Optional()
+    @Inject(forwardRef(() => ProjectsService))
+    private readonly projectsService?: ProjectsService,
+    @Optional()
+    @Inject(forwardRef(() => AuthService))
+    private readonly authService?: AuthService,
   ) {}
+
+  onModuleInit() {
+    this.authService?.registerGateway(this);
+  }
+
+  disconnectUser(userId: number) {
+    if (this.server) {
+      this.server.in(`user:${userId}`).disconnectSockets(true);
+    }
+  }
+
+  private isAllowedOrigin(client: Socket, hasCookie: boolean): boolean {
+    const origin = client.handshake.headers?.origin as string | undefined;
+    if (!origin) {
+      return !(hasCookie && process.env.NODE_ENV === 'production');
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(origin);
+    } catch {
+      return false;
+    }
+    const allowedOrigin = new URL(
+      process.env.APP_URL || 'http://localhost:5173',
+    ).origin;
+    const forwardedHost =
+      process.env.TRUST_PROXY === 'true'
+        ? String(
+            client.handshake.headers?.['x-forwarded-host'] ||
+              client.handshake.headers?.host ||
+              '',
+          )
+            .split(',')[0]
+            .trim()
+        : String(client.handshake.headers?.host || '').trim();
+    const isTunnelPreview =
+      process.env.NODE_ENV !== 'production' &&
+      parsed.host.endsWith('.trycloudflare.com');
+    const isSameHost = Boolean(forwardedHost) && parsed.host === forwardedHost;
+    return parsed.origin === allowedOrigin || isSameHost || isTunnelPreview;
+  }
 
   async handleConnection(client: Socket) {
     if (!this.prisma) {
@@ -52,6 +98,10 @@ export class BoardGateway implements OnGatewayConnection {
         client.handshake.headers?.cookie,
         SESSION_COOKIE_NAME,
       );
+      if (!this.isAllowedOrigin(client, Boolean(cookieToken))) {
+        client.disconnect(true);
+        return;
+      }
       let user: any = null;
 
       if (cookieToken) {

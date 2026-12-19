@@ -35,6 +35,9 @@ services:
         condition: service_started
     env_file:
       - .env
+    environment:
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      TRUST_PROXY: ${TRUST_PROXY:-true}
     volumes:
       - uploads_data:/app/storage/uploads
 

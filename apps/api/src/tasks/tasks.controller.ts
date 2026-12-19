@@ -17,6 +17,10 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
 } from 'class-validator';
 import { AuthenticatedUser, CurrentUser } from '../auth/roles.decorator';
 import { TasksService } from './tasks.service';
@@ -24,10 +28,12 @@ import { TasksService } from './tasks.service';
 class CreateTaskDto {
   @IsString()
   @IsNotEmpty()
+  @MaxLength(500)
   title!: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(20000)
   description?: string;
 
   @IsOptional()
@@ -44,6 +50,8 @@ class CreateTaskDto {
 
   @IsOptional()
   @IsInt()
+  @Min(1)
+  @Max(10)
   priority?: number;
 
   @IsOptional()
@@ -56,24 +64,33 @@ class CreateTaskDto {
 
   @IsOptional()
   @IsString()
+  @Matches(/^(#[0-9a-fA-F]{3,8}|[a-zA-Z]{2,20})$/, {
+    message: 'Color must be a hex color or simple color name.',
+  })
   color?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(100)
   category?: string;
 
   @IsOptional()
   @IsArray()
+  @IsString({ each: true })
+  @MaxLength(50, { each: true })
   tags?: string[];
 }
 
 class UpdateTaskDto {
   @IsOptional()
   @IsString()
+  @IsNotEmpty()
+  @MaxLength(500)
   title?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(20000)
   description?: string | null;
 
   @IsOptional()
@@ -90,6 +107,8 @@ class UpdateTaskDto {
 
   @IsOptional()
   @IsInt()
+  @Min(1)
+  @Max(10)
   priority?: number;
 
   @IsOptional()
@@ -102,14 +121,20 @@ class UpdateTaskDto {
 
   @IsOptional()
   @IsString()
+  @Matches(/^(#[0-9a-fA-F]{3,8}|[a-zA-Z]{2,20})$/, {
+    message: 'Color must be a hex color or simple color name.',
+  })
   color?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(100)
   category?: string | null;
 
   @IsOptional()
   @IsArray()
+  @IsString({ each: true })
+  @MaxLength(50, { each: true })
   tags?: string[];
 }
 

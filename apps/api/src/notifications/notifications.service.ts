@@ -46,16 +46,33 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
-    const connection = {
-      host: process.env.REDIS_HOST || 'localhost',
-      port: Number(process.env.REDIS_PORT) || 6379,
-      maxRetriesPerRequest: null,
-      connectTimeout: 2000,
-      enableOfflineQueue: false,
-    };
+    const redisUrl = process.env.REDIS_URL;
+    let connection: Record<string, unknown>;
+    if (redisUrl) {
+      const parsed = new URL(redisUrl);
+      connection = {
+        host: parsed.hostname || 'localhost',
+        port: Number(parsed.port) || 6379,
+        ...(parsed.password ? { password: decodeURIComponent(parsed.password) } : {}),
+        maxRetriesPerRequest: 1,
+        connectTimeout: 2000,
+        enableOfflineQueue: false,
+      };
+    } else {
+      connection = {
+        host: process.env.REDIS_HOST || 'localhost',
+        port: Number(process.env.REDIS_PORT) || 6379,
+        maxRetriesPerRequest: 1,
+        connectTimeout: 2000,
+        enableOfflineQueue: false,
+      };
+    }
 
-    try {
+    const initQueue = async () => {
       this.queue = new Queue('superbee-jobs', { connection });
+      this.queue.on('error', () => {
+        // Handled via timeout/catch so API boots cleanly without Redis
+      });
 
       // BR-38: 09:15 and 16:15 IST Monday to Saturday
       await this.queue.upsertJobScheduler(
@@ -87,10 +104,26 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
         },
         { connection },
       );
+      this.worker.on('error', () => {
+        // Avoid unhandled error events when Redis disconnects
+      });
+    };
+
+    try {
+      await Promise.race([
+        initQueue(),
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error('Redis connection timed out')), 2500),
+        ),
+      ]);
     } catch (err) {
       this.logger.warn(
         `BullMQ scheduler disabled (Redis unavailable): ${(err as Error).message}`,
       );
+      await this.worker?.close().catch(() => undefined);
+      await this.queue?.close().catch(() => undefined);
+      this.worker = null;
+      this.queue = null;
     }
   }
 

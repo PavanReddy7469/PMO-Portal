@@ -135,24 +135,42 @@ export class TasksService {
       const list = await this.prisma.taskList.findFirst({
         where: { id: taskListId, projectId },
       });
-      if (list) {
-        return {
-          taskListId: list.id,
-          milestoneId: list.milestoneId ?? null,
-        };
+      if (!list) {
+        throw new BadRequestException(
+          'Task list does not belong to this project.',
+        );
       }
+      return {
+        taskListId: list.id,
+        milestoneId: list.milestoneId ?? null,
+      };
     }
 
     if (milestoneId) {
       const milestone = await this.prisma.milestone.findFirst({
         where: { id: milestoneId, projectId },
       });
-      if (milestone) {
-        return { milestoneId: milestone.id, taskListId: null };
+      if (!milestone) {
+        throw new BadRequestException(
+          'Milestone does not belong to this project.',
+        );
       }
+      return { milestoneId: milestone.id, taskListId: null };
     }
 
     return { milestoneId: null, taskListId: null };
+  }
+
+  private async assertProjectMember(projectId: number, userId: number) {
+    if (!this.prisma.projectMember?.findUnique) return;
+    const member = await this.prisma.projectMember.findUnique({
+      where: { projectId_userId: { projectId, userId } },
+    });
+    if (!member) {
+      throw new BadRequestException(
+        'Assignee must be a member of this project.',
+      );
+    }
   }
 
   async createTask(
@@ -180,9 +198,18 @@ export class TasksService {
     });
     if (!project) throw new NotFoundException('Project not found.');
 
-    // BR-05: No backdating
+    // BR-05: No backdating & DA-10: dueDate >= startDate
     const startDate = assertNotBackdated(input.startDate, null, 'startDate');
     const dueDate = assertNotBackdated(input.dueDate, null, 'dueDate');
+    if (startDate && dueDate && dueDate.getTime() < startDate.getTime()) {
+      throw new BadRequestException(
+        'Due date cannot be earlier than start date.',
+      );
+    }
+
+    if (input.assigneeId) {
+      await this.assertProjectMember(projectId, input.assigneeId);
+    }
 
     // BR-08: Milestone & task list resolution
     const grouping = await this.resolveGrouping(
@@ -632,7 +659,7 @@ export class TasksService {
       );
     }
 
-    // BR-05: No backdating
+    // BR-05: No backdating & DA-10: dueDate >= startDate
     const startDate = assertNotBackdated(
       input.startDate,
       existing.startDate,
@@ -643,6 +670,22 @@ export class TasksService {
       existing.dueDate,
       'dueDate',
     );
+    const effectiveStart =
+      startDate !== undefined ? startDate : existing.startDate;
+    const effectiveDue = dueDate !== undefined ? dueDate : existing.dueDate;
+    if (
+      effectiveStart &&
+      effectiveDue &&
+      effectiveDue.getTime() < effectiveStart.getTime()
+    ) {
+      throw new BadRequestException(
+        'Due date cannot be earlier than start date.',
+      );
+    }
+
+    if (input.assigneeId) {
+      await this.assertProjectMember(existing.projectId, input.assigneeId);
+    }
 
     const grouping =
       input.milestoneId !== undefined || input.taskListId !== undefined

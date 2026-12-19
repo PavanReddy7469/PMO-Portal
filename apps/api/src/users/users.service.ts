@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { AppRole, NotificationPreference } from '@prisma/client';
+import { AppRole, NotificationPreference, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthService, validatePasswordStrength } from '../auth/auth.service';
 import { AuditService } from '../common/audit.service';
@@ -131,34 +131,50 @@ export class UsersService {
       }
     }
 
-    const updated = await this.prisma.user.update({
-      where: { id: userId },
-      data: {
-        ...(input.name !== undefined ? { name: input.name.trim() } : {}),
-        ...(input.email !== undefined
-          ? { email: input.email.trim().toLowerCase() }
-          : {}),
-        ...(input.employeeId !== undefined
-          ? { employeeId: input.employeeId?.trim() || null }
-          : {}),
-        ...(input.appRole !== undefined ? { appRole: input.appRole } : {}),
-        ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
-        ...(input.notificationPreference !== undefined
-          ? { notificationPreference: input.notificationPreference }
-          : {}),
-      },
-      select: {
-        id: true,
-        username: true,
-        email: true,
-        name: true,
-        employeeId: true,
-        appRole: true,
-        isActive: true,
-        mustChangePassword: true,
-        notificationPreference: true,
-      },
-    });
+    let updated;
+    try {
+      updated = await this.prisma.user.update({
+        where: { id: userId },
+        data: {
+          ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+          ...(input.email !== undefined
+            ? { email: input.email.trim().toLowerCase() }
+            : {}),
+          ...(input.employeeId !== undefined
+            ? { employeeId: input.employeeId?.trim() || null }
+            : {}),
+          ...(input.appRole !== undefined ? { appRole: input.appRole } : {}),
+          ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+          ...(input.notificationPreference !== undefined
+            ? { notificationPreference: input.notificationPreference }
+            : {}),
+        },
+        select: {
+          id: true,
+          username: true,
+          email: true,
+          name: true,
+          employeeId: true,
+          appRole: true,
+          isActive: true,
+          mustChangePassword: true,
+          notificationPreference: true,
+        },
+      });
+    } catch (err) {
+      if (
+        err instanceof Prisma.PrismaClientKnownRequestError &&
+        err.code === 'P2002'
+      ) {
+        throw new ConflictException('Email or username is already in use.');
+      }
+      throw err;
+    }
+
+    if (input.isActive === false) {
+      await this.prisma.session.deleteMany({ where: { userId } });
+      this.authService.disconnectUser(userId);
+    }
 
     await this.audit.log({
       actorId,
@@ -201,6 +217,7 @@ export class UsersService {
       }),
     ]);
 
+    this.authService.disconnectUser(userId);
     await this.audit.log({
       actorId,
       action: 'USER_PASSWORD_RESET',

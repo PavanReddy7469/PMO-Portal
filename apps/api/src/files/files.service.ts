@@ -57,7 +57,10 @@ export function getRealExtension(filename: string): string {
  */
 export function sanitizeFilename(raw: string): string {
   const base = path.basename(raw || 'file');
-  return base.replace(/[\r\n\0"\\/]/g, '_').trim() || 'file';
+  const cleaned = base.replace(/[\r\n\0"\\/]/g, '_').trim() || 'file';
+  if (cleaned.length <= 180) return cleaned;
+  const ext = path.extname(cleaned);
+  return cleaned.slice(0, 180 - ext.length) + ext;
 }
 
 export function assertAllowedUploadFilename(filename: string): string {
@@ -104,8 +107,14 @@ export function detectSafeMimeType(ext: string, buffer?: Buffer): string {
     ) {
       return 'image/webp';
     }
-    // PDF magic bytes: %PDF
+    // PDF magic bytes: %PDF (reject active JS / OpenAction / Launch actions)
     if (buffer.subarray(0, 4).toString('ascii') === '%PDF') {
+      const pdfSample = buffer.subarray(0, 65536).toString('latin1');
+      if (/\/(JavaScript|JS|OpenAction|Launch)\b/i.test(pdfSample)) {
+        throw new BadRequestException(
+          'PDF files containing embedded JavaScript or auto-launch actions are refused.',
+        );
+      }
       return 'application/pdf';
     }
   }

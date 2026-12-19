@@ -15,6 +15,8 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  Matches,
+  MaxLength,
   MinLength,
 } from 'class-validator';
 import {
@@ -27,21 +29,29 @@ import { UsersService } from './users.service';
 class CreateUserDto {
   @IsString()
   @IsNotEmpty()
+  @Matches(/^[a-zA-Z0-9._-]{3,50}$/, {
+    message:
+      'Username must be 3–50 characters (letters, digits, dots, underscores, hyphens only).',
+  })
   username!: string;
 
   @IsEmail()
+  @MaxLength(160)
   email!: string;
 
   @IsString()
   @IsNotEmpty()
+  @MaxLength(120)
   name!: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(40)
   employeeId?: string | null;
 
   @IsString()
-  @MinLength(8)
+  @MinLength(12)
+  @MaxLength(128)
   password!: string;
 
   @IsOptional()
