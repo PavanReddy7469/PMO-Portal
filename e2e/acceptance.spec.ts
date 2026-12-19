@@ -75,12 +75,18 @@ test.describe('SUPERBEE PMO v2 — Acceptance Checklist E2E', () => {
     });
     await expect(page.getByText('good.png')).toBeVisible();
 
-    // BR-21 & BR-22: Submit completion report and approve
+    // BR-21 & BR-22: Submit completion report as pm_user, then approve as a different reviewer (sudheep, DA-07)
     await page.getByRole('button', { name: /Reports \(/ }).click();
     await page.getByPlaceholder('Report title *').fill('E2E Verification Report');
     await page.getByPlaceholder('Written summary (optional if link/file provided)').fill('Verified in E2E');
     await page.getByRole('button', { name: 'Submit for Review' }).click();
+    await expect(page.getByText('PENDING')).toBeVisible();
 
+    const taskUrl = page.url();
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await signIn(page, 'sudheep');
+    await page.goto(taskUrl);
+    await page.getByRole('button', { name: /Reports \(/ }).click();
     await expect(page.getByRole('button', { name: 'Approve & Close Task' })).toBeVisible();
     await page.getByRole('button', { name: 'Approve & Close Task' }).click();
     await expect(page.getByText('APPROVED')).toBeVisible();

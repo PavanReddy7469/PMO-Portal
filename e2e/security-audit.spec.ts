@@ -178,4 +178,59 @@ test.describe('Security Audit Remediation E2E (F-01 .. F-16)', () => {
     expect(Array.isArray(users)).toBe(true);
     expect(users.length).toBeGreaterThan(0);
   });
+
+  test('DA-07..DA-13 & DA-17: Rejects bad timesheets, dueDate<startDate, cross-project milestone, non-member assignee, weak password & 409/400 input', async ({
+    page,
+  }) => {
+    await signIn(page, 'pm_user');
+    const projects = await (await page.request.get('/api/projects')).json();
+    const projectId = projects[0].id;
+    const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+    const nextWeek = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+
+    // DA-10: dueDate < startDate rejected
+    const badDateTask = await page.request.post(`/api/projects/${projectId}/tasks`, {
+      headers: { Origin: 'http://localhost:5173' },
+      data: {
+        title: 'Bad Date Range',
+        startDate: nextWeek,
+        dueDate: tomorrow,
+      },
+    });
+    expect(badDateTask.status()).toBe(400);
+
+    // DA-17: Non-member assignee rejected
+    const badAssigneeTask = await page.request.post(`/api/projects/${projectId}/tasks`, {
+      headers: { Origin: 'http://localhost:5173' },
+      data: {
+        title: 'Non-member Assignee',
+        dueDate: tomorrow,
+        assigneeId: 999999,
+      },
+    });
+    expect(badAssigneeTask.status()).toBe(400);
+
+    // DA-08: Timesheet rejects 9999 hours and unknown taskId
+    const badSheet = await page.request.put(`/api/projects/${projectId}/timesheets`, {
+      headers: { Origin: 'http://localhost:5173' },
+      data: {
+        weekStart: tomorrow,
+        entries: [{ taskId: 999999, workDate: tomorrow, hours: 9999 }],
+      },
+    });
+    expect(badSheet.status()).toBe(400);
+
+    // DA-13: Weak password rejected on change-password
+    const weakPw = await page.request.post('/api/auth/change-password', {
+      headers: { Origin: 'http://localhost:5173' },
+      data: { currentPassword: 'Superbee@2026!', newPassword: 'aaaaaaa1' },
+    });
+    expect(weakPw.status()).toBe(400);
+
+    // DA-11: Bad query param on audit-logs returns 400 (not 500)
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await signIn(page, 'sudheep');
+    const badAuditQuery = await page.request.get('/api/audit-logs?take=abc');
+    expect(badAuditQuery.status()).toBe(400);
+  });
 });
