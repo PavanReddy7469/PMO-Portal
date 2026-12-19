@@ -82,11 +82,12 @@ test.describe('SUPERBEE PMO v2 — Acceptance Checklist E2E', () => {
     await page.getByRole('button', { name: 'Submit for Review' }).click();
     await expect(page.getByText('PENDING')).toBeVisible();
 
-    const taskUrl = page.url();
+    const projectPath = new URL(page.url()).pathname;
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Sign out' }).click();
     await signIn(page, 'sudheep');
-    await page.goto(taskUrl);
+    await page.goto(projectPath);
+    await page.getByText(taskTitle).first().click();
     await page.getByRole('button', { name: /Reports \(/ }).click();
     await expect(page.getByRole('button', { name: 'Approve & Close Task' })).toBeVisible();
     await page.getByRole('button', { name: 'Approve & Close Task' }).click();
