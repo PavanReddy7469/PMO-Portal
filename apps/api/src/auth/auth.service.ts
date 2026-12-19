@@ -25,6 +25,12 @@ const LOCKOUT_WINDOW_MS = 15 * 60 * 1000;
 // that network is restricted to accounts that have signed in from it before.
 // Accounts already known on that IP are never blocked by this counter (DA-04).
 export const MAX_IP_FAILURES = 20;
+// DA-04: on a network people normally sign in from (e.g. the office), a brand
+// new account may still make its FIRST sign-in until this higher bar, so a
+// new employee is not locked out while someone on that network is throttled.
+// Unknown usernames and unknown networks stay at MAX_IP_FAILURES (DA-22).
+export const MAX_IP_FAILURES_FIRST_LOGIN = 100;
+const KNOWN_NETWORK_CACHE_MS = 5 * 60 * 1000;
 const KNOWN_IP_LOOKBACK_MS = 90 * 24 * 60 * 60 * 1000;
 const MAX_TWO_FACTOR_ATTEMPTS = 5;
 const DUMMY_ARGON2_HASH =
@@ -475,6 +481,44 @@ export class AuthService {
     if (entry && entry.count > 0) entry.count -= 1;
   }
 
+  private readonly knownNetworks = new Map<string, { known: boolean; at: number }>();
+
+  /** DA-04: some user has signed in successfully from this address recently. */
+  private async isKnownNetwork(ip: string): Promise<boolean> {
+    const hit = this.knownNetworks.get(ip);
+    if (hit && Date.now() - hit.at < KNOWN_NETWORK_CACHE_MS) return hit.known;
+    let known = false;
+    try {
+      const login = await this.prisma.auditLog.findFirst({
+        where: {
+          action: 'AUTH_LOGIN',
+          createdAt: { gte: new Date(Date.now() - KNOWN_IP_LOOKBACK_MS) },
+          metadata: { path: ['ipAddress'], equals: ip },
+        },
+        select: { id: true },
+      });
+      known = Boolean(login);
+    } catch {
+      known = false;
+    }
+    if (this.knownNetworks.size > 500) this.knownNetworks.clear();
+    this.knownNetworks.set(ip, { known, at: Date.now() });
+    return known;
+  }
+
+  /** DA-04: whether this account has ever completed a sign-in. */
+  private async hasEverSignedIn(userId: number): Promise<boolean> {
+    try {
+      const login = await this.prisma.auditLog.findFirst({
+        where: { actorId: userId, action: 'AUTH_LOGIN' },
+        select: { id: true },
+      });
+      return Boolean(login);
+    } catch {
+      return true; // fail closed: treat as an existing account
+    }
+  }
+
   /** True when this user has an active session or a recent successful login from this IP. */
   private async isKnownLoginIp(userId: number, ip: string): Promise<boolean> {
     try {
@@ -530,9 +574,19 @@ export class AuthService {
     // spray the staff list nor lock everyone out (DA-04).
     const ipAttempts = await this.reserveIpAttempt(ipKey);
     if (ipAttempts > MAX_IP_FAILURES) {
-      const known =
+      let allowed =
         user && user.isActive ? await this.isKnownLoginIp(user.id, ipKey) : false;
-      if (!known) {
+      // DA-04: first sign-in of a real, never-used account from a known network
+      if (
+        !allowed &&
+        user &&
+        user.isActive &&
+        ipAttempts <= MAX_IP_FAILURES_FIRST_LOGIN
+      ) {
+        allowed =
+          !(await this.hasEverSignedIn(user.id)) && (await this.isKnownNetwork(ipKey));
+      }
+      if (!allowed) {
         await argon2.verify(DUMMY_ARGON2_HASH, password).catch(() => false);
         await this.audit.log({
           actorId: user?.id,

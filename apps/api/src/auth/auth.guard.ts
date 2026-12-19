@@ -9,6 +9,7 @@ import { Reflector } from '@nestjs/core';
 import { ApiTokenScope, AppRole } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthService, hashToken } from './auth.service';
+import { isTrustedProxy } from '../common/proxy-trust';
 import {
   ALLOW_MUST_CHANGE_PASSWORD_KEY,
   AuthenticatedUser,
@@ -73,8 +74,9 @@ export class AuthGuard implements CanActivate {
         }
         const originHost = originParsed?.host ?? '';
         const originVal = originParsed?.origin ?? '';
+        // DA-23: X-Forwarded-Host only counts when it came from the trusted proxy
         const forwardedHost =
-          process.env.TRUST_PROXY === 'true'
+          isTrustedProxy(request.socket?.remoteAddress)
             ? String(
                 request.headers?.['x-forwarded-host'] ||
                   request.headers?.host ||

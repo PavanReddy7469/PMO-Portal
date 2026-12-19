@@ -3,15 +3,21 @@
   "version": "2.0.0",
   "private": true,
   "scripts": {
+    "predev": "node scripts/ensure-prisma-client.cjs",
     "dev": "nest start --watch",
+    "prebuild": "node scripts/ensure-prisma-client.cjs",
     "build": "nest build",
+    "prestart": "node scripts/ensure-prisma-client.cjs",
     "start": "node dist/main.js",
+    "prelint": "node scripts/ensure-prisma-client.cjs",
     "lint": "tsc --noEmit",
+    "pretest": "node scripts/ensure-prisma-client.cjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
-    "prisma:seed": "tsx prisma/seed.ts"
+    "prisma:seed": "tsx prisma/seed.ts",
+    "2fa:reencrypt": "tsx src/scripts/reencrypt-2fa.ts"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.1",

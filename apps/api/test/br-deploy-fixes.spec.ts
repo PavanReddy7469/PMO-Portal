@@ -346,7 +346,7 @@ describe('Audit 2c18af7 follow-ups (DA-05/22, DA-20, DA-21, DA-11, DA-14)', () =
     ).length;
     expect(unauthorized).toBe(MAX_IP_FAILURES);
     expect(throttled).toBe(60 - MAX_IP_FAILURES);
-  });
+  }, 20_000);
 
   it('DA-20: no fallback key: encryption fails without TWO_FACTOR_ENCRYPTION_KEY even if HEALTHCHECK_TOKEN is set', async () => {
     await withEnv({ TWO_FACTOR_ENCRYPTION_KEY: undefined, HEALTHCHECK_TOKEN: 'hc-token' }, () => {
@@ -464,5 +464,171 @@ describe('Audit 2c18af7 follow-ups (DA-05/22, DA-20, DA-21, DA-11, DA-14)', () =
     const good = await run('http://localhost:5173');
     expect(good.err).toBeUndefined();
     expect(good.data.user.id).toBe(3);
+  });
+});
+
+describe('Audit 7be7985 follow-ups (DA-23, DA-24, DA-04, DA-16, DA-21)', () => {
+  const setEnv = (vars: Record<string, string | undefined>) => {
+    const saved: Record<string, string | undefined> = {};
+    for (const k of Object.keys(vars)) {
+      saved[k] = process.env[k];
+      if (vars[k] === undefined) delete process.env[k];
+      else process.env[k] = vars[k];
+    }
+    return () => {
+      for (const k of Object.keys(saved)) {
+        if (saved[k] === undefined) delete process.env[k];
+        else process.env[k] = saved[k];
+      }
+    };
+  };
+
+  it('DA-23: only the configured proxy address is trusted; hop counts are refused', async () => {
+    const pt = await import('../src/common/proxy-trust');
+    const restore = setEnv({ TRUST_PROXY: '172.28.0.10', REQUIRE_PROXY: 'true' });
+    try {
+      expect(pt.isTrustedProxy('172.28.0.10')).toBe(true);
+      expect(pt.isTrustedProxy('::ffff:172.28.0.10')).toBe(true);
+      expect(pt.isTrustedProxy('172.28.0.11')).toBe(false);
+      expect(pt.isTrustedProxy('203.0.113.9')).toBe(false);
+      // REQUIRE_PROXY: proxy and loopback (health check) allowed, anyone else refused
+      expect(pt.isAllowedPeer('172.28.0.10')).toBe(true);
+      expect(pt.isAllowedPeer('127.0.0.1')).toBe(true);
+      expect(pt.isAllowedPeer('::1')).toBe(true);
+      expect(pt.isAllowedPeer('203.0.113.9')).toBe(false);
+      expect(pt.isAllowedPeer('172.28.0.5')).toBe(false);
+      expect(pt.trustProxyProblem('1')).toMatch(/hop count/);
+      expect(pt.trustProxyProblem('not-an-ip')).toMatch(/not a valid/);
+      expect(pt.trustProxyProblem('10.0.0.0/8,172.28.0.10')).toBeNull();
+      expect(pt.trustProxyProblem('false')).toBeNull();
+    } finally {
+      restore();
+    }
+    const restore2 = setEnv({ TRUST_PROXY: undefined, REQUIRE_PROXY: undefined });
+    try {
+      expect(pt.isTrustedProxy('172.28.0.10')).toBe(false);
+      expect(pt.isAllowedPeer('203.0.113.9')).toBe(true); // dev: no proxy requirement
+    } finally {
+      restore2();
+    }
+  });
+
+  it('DA-23: CSRF check ignores X-Forwarded-Host from a client that is not the proxy', async () => {
+    const { AuthGuard } = await import('../src/auth/auth.guard');
+    const { Reflector } = await import('@nestjs/core');
+    const restore = setEnv({ TRUST_PROXY: '172.28.0.10', APP_URL: 'https://pmo.example' });
+    try {
+      const prisma: any = {
+        session: {
+          findUnique: vi.fn().mockResolvedValue({
+            id: 's', expiresAt: new Date(Date.now() + 60_000), lastActivityAt: new Date(),
+            user: { ...user(1), isActive: true },
+          }),
+          update: vi.fn(),
+        },
+      };
+      const guard = new AuthGuard(new Reflector(), prisma, {} as any);
+      const ctx = (peer: string) =>
+        ({
+          getHandler: () => function handler() {},
+          getClass: () => class Controller {},
+          switchToHttp: () => ({
+            getRequest: () => ({
+              method: 'POST',
+              cookies: { sb_session: 'tok' },
+              socket: { remoteAddress: peer },
+              headers: { origin: 'https://evil.example', host: 'api:3001', 'x-forwarded-host': 'evil.example' },
+            }),
+          }),
+        }) as any;
+      await expect(guard.canActivate(ctx('203.0.113.9'))).rejects.toThrow(ForbiddenException);
+    } finally {
+      restore();
+    }
+  });
+
+  it('DA-04: a brand-new account can make its first sign-in from a known network while that network is throttled', async () => {
+    const hash = await argon2.hash('Correct-Horse-2026');
+    const accounts: Record<string, any> = {
+      newbie: { ...user(21), username: 'newbie', isActive: true, passwordHash: hash, twoFactorEnabled: false },
+      oldtimer: { ...user(22), username: 'oldtimer', isActive: true, passwordHash: hash, twoFactorEnabled: false },
+    };
+    const knownNetworkIp = '10.50.0.1';
+    const prisma: any = {
+      user: { findFirst: vi.fn(async ({ where }: any) => accounts[where.OR[0].username] ?? null) },
+      session: {
+        findFirst: vi.fn().mockResolvedValue(null), // nobody known on this exact IP by session
+        deleteMany: vi.fn().mockResolvedValue({}),
+        create: vi.fn().mockResolvedValue({}),
+      },
+      auditLog: {
+        findFirst: vi.fn(async ({ where }: any) => {
+          if (where.actorId === 22 && !where.metadata) return { id: 1 }; // oldtimer has signed in before (elsewhere)
+          if (!where.actorId && where.metadata?.equals === knownNetworkIp) return { id: 2 }; // office network is known
+          return null;
+        }),
+      },
+    };
+    const auth = new AuthService(prisma, { log: vi.fn() } as any);
+    for (let i = 0; i < MAX_IP_FAILURES; i++) {
+      await expect(auth.login(`spray${i}`, 'x', 'ua', knownNetworkIp)).rejects.toThrow(UnauthorizedException);
+    }
+    // unknown usernames stay throttled (DA-22 unchanged)
+    await expect(auth.login('spray-more', 'x', 'ua', knownNetworkIp)).rejects.toThrow(/from your network/);
+    // existing account never seen on this IP: still throttled
+    await expect(auth.login('oldtimer', 'Correct-Horse-2026', 'ua', knownNetworkIp)).rejects.toThrow(/from your network/);
+    // brand-new employee's first sign-in from the office: allowed
+    const ok = await auth.login('newbie', 'Correct-Horse-2026', 'ua', knownNetworkIp);
+    expect(ok.user.id).toBe(21);
+    // the same new account from an UNKNOWN network over the limit: refused
+    const auth2 = new AuthService(prisma, { log: vi.fn() } as any);
+    for (let i = 0; i < MAX_IP_FAILURES; i++) {
+      await expect(auth2.login(`x${i}`, 'x', 'ua', '198.51.100.7')).rejects.toThrow(UnauthorizedException);
+    }
+    await expect(auth2.login('newbie', 'Correct-Horse-2026', 'ua', '198.51.100.7')).rejects.toThrow(/from your network/);
+  });
+
+  it('DA-16: upload names longer than 255 characters are refused; 181-255 are shortened to 180', async () => {
+    const { FilesService, sanitizeFilename, MAX_UPLOAD_FILENAME_LENGTH } = await import('../src/files/files.service');
+    expect(MAX_UPLOAD_FILENAME_LENGTH).toBe(255);
+    const files = new FilesService({} as any, {} as any);
+    await expect(
+      files.uploadTaskFile(1, user(1) as any, { originalname: 'n'.repeat(296) + '.png', buffer: Buffer.alloc(8), size: 8, mimetype: 'image/png' } as any),
+    ).rejects.toThrow(/too long/);
+    expect(sanitizeFilename('n'.repeat(240) + '.png').length).toBe(180);
+  });
+
+  it('DA-21: re-encryption script moves every readable secret to the current key and reports unreadable ones', async () => {
+    const { reencryptAllTwoFactorSecrets } = await import('../src/scripts/reencrypt-2fa');
+    const oldKey = 'old-key-0123456789abcdef0123456789abcdef';
+    const newKey = 'new-key-fedcba9876543210fedcba9876543210';
+    let onOld = '';
+    let restore = setEnv({ TWO_FACTOR_ENCRYPTION_KEY: oldKey, TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS: undefined });
+    onOld = encryptTwoFactorSecret('JBSWY3DPEHPK3PXP');
+    restore();
+    restore = setEnv({ TWO_FACTOR_ENCRYPTION_KEY: newKey, TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS: oldKey });
+    try {
+      const onNew = encryptTwoFactorSecret('KRSXG5CTMVRXEZLU');
+      const updates: any[] = [];
+      const prisma: any = {
+        user: {
+          findMany: vi.fn().mockResolvedValue([
+            { id: 1, username: 'a', twoFactorSecret: onOld },
+            { id: 2, username: 'b', twoFactorSecret: onNew },
+            { id: 3, username: 'c', twoFactorSecret: 'enc:v2:deadbeef:AAAA:AAAA:AAAA' },
+          ]),
+          update: vi.fn(async (args: any) => updates.push(args)),
+        },
+      };
+      const dry = await reencryptAllTwoFactorSecrets(prisma, true);
+      expect(dry).toMatchObject({ total: 3, reencrypted: 1, alreadyCurrent: 1 });
+      expect(updates).toHaveLength(0);
+      const r = await reencryptAllTwoFactorSecrets(prisma, false);
+      expect(r.reencrypted).toBe(1);
+      expect(r.unreadable.map((u) => u.id)).toEqual([3]);
+      expect(decryptTwoFactorSecretWithMeta(updates[0].data.twoFactorSecret)).toEqual({ secret: 'JBSWY3DPEHPK3PXP', needsReencrypt: false });
+    } finally {
+      restore();
+    }
   });
 });

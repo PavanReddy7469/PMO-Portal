@@ -13,6 +13,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ProjectsService } from '../projects/projects.service';
 import { AuthService, hashToken } from '../auth/auth.service';
 import { SESSION_COOKIE_NAME } from '../auth/auth.guard';
+import { isAllowedPeer, isTrustedProxy } from '../common/proxy-trust';
 
 const SESSION_IDLE_TIMEOUT_MS = 12 * 60 * 60 * 1000; // keep in step with AuthGuard
 
@@ -120,8 +121,9 @@ export class BoardGateway
     const allowedOrigin = new URL(
       process.env.APP_URL || 'http://localhost:5173',
     ).origin;
+    // DA-23: X-Forwarded-Host only counts when it came from the trusted proxy
     const forwardedHost =
-      process.env.TRUST_PROXY === 'true'
+      isTrustedProxy(client.conn?.remoteAddress ?? client.handshake?.address)
         ? String(
             client.handshake.headers?.['x-forwarded-host'] ||
               client.handshake.headers?.host ||
@@ -144,6 +146,10 @@ export class BoardGateway
    */
   afterInit(server: Server) {
     server.use((socket, next) => {
+      // DA-23 / REQUIRE_PROXY: sockets must also arrive through the proxy
+      if (!isAllowedPeer(socket.conn?.remoteAddress ?? socket.handshake?.address)) {
+        return next(new Error('Direct access is not allowed'));
+      }
       this.resolveUser(socket)
         .then((user) => {
           if (!user) return next(new Error('Unauthorized'));

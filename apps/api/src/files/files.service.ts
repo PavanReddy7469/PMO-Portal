@@ -55,6 +55,8 @@ export function getRealExtension(filename: string): string {
 /**
  * Strip path separators, control characters, quotes, and newlines to prevent header injection.
  */
+export const MAX_UPLOAD_FILENAME_LENGTH = 255;
+
 export function sanitizeFilename(raw: string): string {
   const base = path.basename(raw || 'file');
   const cleaned = base.replace(/[\r\n\0"\\/]/g, '_').trim() || 'file';
@@ -147,6 +149,13 @@ export class FilesService {
   ) {
     if (!file) {
       throw new BadRequestException('No file uploaded.');
+    }
+    // DA-16: hard cap on the uploaded name (names of 181-255 characters are
+    // still accepted and shortened to 180 by sanitizeFilename)
+    if ((file.originalname ?? '').length > MAX_UPLOAD_FILENAME_LENGTH) {
+      throw new BadRequestException(
+        `File name is too long (maximum ${MAX_UPLOAD_FILENAME_LENGTH} characters). Please rename the file and try again.`,
+      );
     }
 
     const task = await this.prisma.task.findUnique({ where: { id: taskId } });
