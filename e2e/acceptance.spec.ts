@@ -83,6 +83,7 @@ test.describe('SUPERBEE PMO v2 — Acceptance Checklist E2E', () => {
     await expect(page.getByText('PENDING')).toBeVisible();
 
     const taskUrl = page.url();
+    await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Sign out' }).click();
     await signIn(page, 'sudheep');
     await page.goto(taskUrl);
