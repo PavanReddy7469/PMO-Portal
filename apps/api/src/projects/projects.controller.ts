@@ -17,6 +17,7 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  MaxLength,
 } from 'class-validator';
 import { AuthenticatedUser, CurrentUser } from '../auth/roles.decorator';
 import { ProjectsService } from './projects.service';
@@ -25,6 +26,7 @@ import { ProjectRole } from '@superbee/shared';
 class CreateProjectDto {
   @IsString()
   @IsNotEmpty()
+  @MaxLength(200)
   name!: string;
 
   @IsEnum(AircraftType)
@@ -32,10 +34,12 @@ class CreateProjectDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(20)
   code?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(20000)
   description?: string;
 
   @IsOptional()
@@ -48,10 +52,12 @@ class CreateProjectDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(40)
   startDate?: string | null;
 
   @IsOptional()
   @IsString()
+  @MaxLength(40)
   endDate?: string | null;
 
   @IsOptional()
@@ -62,10 +68,12 @@ class CreateProjectDto {
 class UpdateProjectDto {
   @IsOptional()
   @IsString()
+  @MaxLength(200)
   name?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(20000)
   description?: string | null;
 
   @IsOptional()
@@ -78,10 +86,12 @@ class UpdateProjectDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(40)
   startDate?: string | null;
 
   @IsOptional()
   @IsString()
+  @MaxLength(40)
   endDate?: string | null;
 
   @IsOptional()

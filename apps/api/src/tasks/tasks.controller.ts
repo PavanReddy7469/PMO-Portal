@@ -57,10 +57,12 @@ class CreateTaskDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(40)
   startDate?: string | null;
 
   @IsOptional()
   @IsString()
+  @MaxLength(40)
   dueDate?: string | null;
 
   @IsOptional()
@@ -115,10 +117,12 @@ class UpdateTaskDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(40)
   startDate?: string | null;
 
   @IsOptional()
   @IsString()
+  @MaxLength(40)
   dueDate?: string | null;
 
   @IsOptional()
@@ -163,10 +167,12 @@ class CreateSubtaskDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(40)
   startDate?: string | null;
 
   @IsOptional()
   @IsString()
+  @MaxLength(40)
   dueDate?: string | null;
 }
 
@@ -192,10 +198,12 @@ class UpdateSubtaskDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(40)
   startDate?: string | null;
 
   @IsOptional()
   @IsString()
+  @MaxLength(40)
   dueDate?: string | null;
 }
 

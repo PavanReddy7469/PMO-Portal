@@ -3,6 +3,7 @@ import {
   ConnectedSocket,
   MessageBody,
   OnGatewayConnection,
+  OnGatewayInit,
   SubscribeMessage,
   WebSocketGateway,
   WebSocketServer,
@@ -34,7 +35,9 @@ function parseCookieValue(cookieHeader: string | undefined, name: string): strin
     credentials: true,
   },
 })
-export class BoardGateway implements OnGatewayConnection, OnModuleInit {
+export class BoardGateway
+  implements OnGatewayInit, OnGatewayConnection, OnModuleInit
+{
   @WebSocketServer()
   server!: Server;
 
@@ -134,91 +137,110 @@ export class BoardGateway implements OnGatewayConnection, OnModuleInit {
     return parsed.origin === allowedOrigin || isSameHost || isTunnelPreview;
   }
 
+  /**
+   * DA-14: check Origin and credentials in Socket.IO middleware, before the
+   * connection is accepted. Rejected clients get connect_error and never see
+   * a (brief) connected state or any event.
+   */
+  afterInit(server: Server) {
+    server.use((socket, next) => {
+      this.resolveUser(socket)
+        .then((user) => {
+          if (!user) return next(new Error('Unauthorized'));
+          socket.data.user = user;
+          socket.data.authChecked = true;
+          next();
+        })
+        .catch(() => next(new Error('Unauthorized')));
+    });
+  }
+
   async handleConnection(client: Socket) {
-    // Messages (e.g. project:join) can arrive before the async lookup below has
-    // finished; handlers await this promise instead of silently dropping them.
-    const ready = this.authenticate(client);
+    // Normally the middleware above has already authenticated the socket.
+    // The promise lets message handlers wait for it either way.
+    const ready = (async () => {
+      if (!client.data.authChecked) {
+        client.data.user = await this.resolveUser(client).catch(() => null);
+      }
+      const user = client.data.user;
+      if (!user) {
+        client.disconnect(true);
+        return;
+      }
+      client.join(`user:${user.id}`);
+    })();
     client.data.authReady = ready;
     await ready;
   }
 
-  private async authenticate(client: Socket): Promise<void> {
-    if (!this.prisma) {
-      client.disconnect(true);
-      return;
+  /** Returns the socket's authenticated user, or null (bad origin, no/expired credentials). */
+  private async resolveUser(client: Socket): Promise<Record<string, unknown> | null> {
+    if (!this.prisma) return null;
+
+    const cookieToken = parseCookieValue(
+      client.handshake.headers?.cookie,
+      SESSION_COOKIE_NAME,
+    );
+    if (!this.isAllowedOrigin(client, Boolean(cookieToken))) {
+      return null;
+    }
+    let user: any = null;
+
+    if (cookieToken) {
+      const session = await this.prisma.session.findUnique({
+        where: { tokenHash: hashToken(cookieToken) },
+        include: { user: true },
+      });
+      const lastActive = session?.lastActivityAt
+        ? new Date(session.lastActivityAt).getTime()
+        : Date.now();
+      if (
+        session &&
+        session.expiresAt > new Date() &&
+        session.user.isActive &&
+        Date.now() - lastActive <= SESSION_IDLE_TIMEOUT_MS
+      ) {
+        user = session.user;
+      }
     }
 
-    try {
-      const cookieToken = parseCookieValue(
-        client.handshake.headers?.cookie,
-        SESSION_COOKIE_NAME,
-      );
-      if (!this.isAllowedOrigin(client, Boolean(cookieToken))) {
-        client.disconnect(true);
-        return;
-      }
-      let user: any = null;
-
-      if (cookieToken) {
-        const session = await this.prisma.session.findUnique({
-          where: { tokenHash: hashToken(cookieToken) },
+    if (!user) {
+      const authHeader = client.handshake.headers?.authorization;
+      const bearer = authHeader?.startsWith('Bearer ')
+        ? authHeader.slice(7).trim()
+        : null;
+      if (bearer) {
+        const apiToken = await this.prisma.apiToken.findUnique({
+          where: { tokenHash: hashToken(bearer) },
           include: { user: true },
         });
-        const lastActive = session?.lastActivityAt
-          ? new Date(session.lastActivityAt).getTime()
-          : Date.now();
         if (
-          session &&
-          session.expiresAt > new Date() &&
-          session.user.isActive &&
-          Date.now() - lastActive <= SESSION_IDLE_TIMEOUT_MS
+          apiToken &&
+          !apiToken.revokedAt &&
+          (!apiToken.expiresAt || apiToken.expiresAt > new Date()) &&
+          apiToken.user.isActive
         ) {
-          user = session.user;
+          user = apiToken.user;
         }
       }
-
-      if (!user) {
-        const authHeader = client.handshake.headers?.authorization;
-        const bearer = authHeader?.startsWith('Bearer ')
-          ? authHeader.slice(7).trim()
-          : null;
-        if (bearer) {
-          const apiToken = await this.prisma.apiToken.findUnique({
-            where: { tokenHash: hashToken(bearer) },
-            include: { user: true },
-          });
-          if (
-            apiToken &&
-            !apiToken.revokedAt &&
-            (!apiToken.expiresAt || apiToken.expiresAt > new Date()) &&
-            apiToken.user.isActive
-          ) {
-            user = apiToken.user;
-          }
-        }
-      }
-
-      if (!user || user.mustChangePassword) {
-        client.disconnect(true);
-        return;
-      }
-
-      client.data.user = {
-        id: user.id,
-        username: user.username,
-        email: user.email,
-        name: user.name,
-        employeeId: user.employeeId,
-        appRole: user.appRole,
-        mustChangePassword: user.mustChangePassword,
-        twoFactorEnabled: user.twoFactorEnabled,
-        isLdap: user.isLdap,
-        authMethod: 'session',
-      };
-      client.join(`user:${user.id}`);
-    } catch {
-      client.disconnect(true);
     }
+
+    if (!user || user.mustChangePassword) {
+      return null;
+    }
+
+    return {
+      id: user.id,
+      username: user.username,
+      email: user.email,
+      name: user.name,
+      employeeId: user.employeeId,
+      appRole: user.appRole,
+      mustChangePassword: user.mustChangePassword,
+      twoFactorEnabled: user.twoFactorEnabled,
+      isLdap: user.isLdap,
+      authMethod: 'session',
+    };
   }
 
   @SubscribeMessage('project:join')

@@ -303,7 +303,7 @@ describe('Security Audit Hardening Suite', () => {
 
   it('hardens 2FA setup, encrypts secrets, blocks parallel login spray bypass, and checks WS origin (DA-01, DA-04, DA-05, DA-13, DA-14, DA-18)', async () => {
     const enc = encryptTwoFactorSecret('JBSWY3DPEHPK3PXP');
-    expect(enc.startsWith('enc:v1:')).toBe(true);
+    expect(enc.startsWith('enc:v2:')).toBe(true); // v2 records the key id (DA-21)
     expect(decryptTwoFactorSecret(enc)).toBe('JBSWY3DPEHPK3PXP');
 
     expect(() => validatePasswordStrength('aaaaaaa1')).toThrow(BadRequestException);

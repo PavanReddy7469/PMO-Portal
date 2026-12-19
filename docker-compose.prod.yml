@@ -22,6 +22,11 @@ services:
       TZ: Asia/Kolkata
     volumes:
       - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
 
   api:
     build:
@@ -32,7 +37,7 @@ services:
       postgres:
         condition: service_healthy
       redis:
-        condition: service_started
+        condition: service_healthy
     env_file:
       - .env
     environment:
@@ -41,6 +46,9 @@ services:
       NODE_ENV: production
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
       TRUST_PROXY: ${TRUST_PROXY:-true}
+      # Fails `docker compose up` early if the key is missing (DA-20)
+      TWO_FACTOR_ENCRYPTION_KEY: ${TWO_FACTOR_ENCRYPTION_KEY:?Set TWO_FACTOR_ENCRYPTION_KEY in .env (openssl rand -hex 32)}
+      TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS: ${TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS:-}
     volumes:
       - uploads_data:/app/storage/uploads
 

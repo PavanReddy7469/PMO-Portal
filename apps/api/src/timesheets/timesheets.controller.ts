@@ -19,6 +19,7 @@ import {
   IsOptional,
   IsString,
   ValidateNested,
+  MaxLength,
 } from 'class-validator';
 import { Response } from 'express';
 import { AuthenticatedUser, CurrentUser } from '../auth/roles.decorator';
@@ -29,6 +30,7 @@ class TimeEntryDto {
   taskId!: number;
 
   @IsString()
+  @MaxLength(40)
   workDate!: string;
 
   @IsNotEmpty()
@@ -45,6 +47,7 @@ class TimeEntryDto {
 
 class SaveEntriesDto {
   @IsString()
+  @MaxLength(40)
   weekStart!: string;
 
   @IsArray()

@@ -6,14 +6,26 @@ import { AppModule } from './app.module';
 import { twoFactorKeyProblem } from './auth/auth.service';
 
 async function bootstrap() {
+  const keyProblem = twoFactorKeyProblem();
   if (process.env.NODE_ENV === 'production') {
-    const problem = twoFactorKeyProblem();
-    if (problem) {
+    // DA-20: never run production with a missing/placeholder 2FA key
+    if (keyProblem) {
       console.error(
-        `[startup] ${problem} Generate one with: openssl rand -hex 32`,
+        `[startup] ${keyProblem} Generate one with: openssl rand -hex 32`,
       );
       process.exit(1);
     }
+    // DA-15: login limits must be shared and survive restarts in production
+    if (!process.env.REDIS_URL) {
+      console.error(
+        '[startup] REDIS_URL must be set in production (login rate limits and the job queue use Redis).',
+      );
+      process.exit(1);
+    }
+  } else if (keyProblem) {
+    console.warn(
+      `[startup] ${keyProblem} Two-factor authentication will be unavailable until it is set.`,
+    );
   }
 
   const app = await NestFactory.create(AppModule);

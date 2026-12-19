@@ -210,6 +210,26 @@ test.describe('Security Audit Remediation E2E (F-01 .. F-16)', () => {
     });
     expect(badAssigneeTask.status()).toBe(400);
 
+    // DA-17 with a REAL user who exists but is not a member of this project
+    const directory = await (await page.request.get('/api/users')).json();
+    const outsider = directory.find((u: any) => u.name === 'Pavan Admin');
+    expect(outsider).toBeTruthy();
+    const outsiderCreate = await page.request.post(`/api/projects/${projectId}/tasks`, {
+      headers: { Origin: 'http://localhost:5173' },
+      data: { title: 'Real non-member assignee', dueDate: tomorrow, assigneeId: outsider.id },
+    });
+    expect(outsiderCreate.status()).toBe(400);
+    const memberTask = await page.request.post(`/api/projects/${projectId}/tasks`, {
+      headers: { Origin: 'http://localhost:5173' },
+      data: { title: 'Reassign to outsider', dueDate: tomorrow },
+    });
+    expect(memberTask.status()).toBe(201);
+    const outsiderPatch = await page.request.patch(`/api/tasks/${(await memberTask.json()).id}`, {
+      headers: { Origin: 'http://localhost:5173' },
+      data: { assigneeId: outsider.id },
+    });
+    expect(outsiderPatch.status()).toBe(400);
+
     // DA-08: Timesheet rejects 9999 hours and unknown taskId
     const badSheet = await page.request.put(`/api/projects/${projectId}/timesheets`, {
       headers: { Origin: 'http://localhost:5173' },

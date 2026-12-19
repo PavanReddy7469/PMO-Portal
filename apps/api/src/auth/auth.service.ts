@@ -3,7 +3,9 @@ import {
   UnauthorizedException,
   ForbiddenException,
   BadRequestException,
+  Logger,
   Optional,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import * as crypto from 'crypto';
 import * as argon2 from 'argon2';
@@ -43,55 +45,133 @@ const COMMON_WEAK_PASSWORDS = new Set([
 ]);
 
 /**
- * Returns a problem description when TWO_FACTOR_ENCRYPTION_KEY is unsafe for
- * production (missing, the .env.example placeholder, or shorter than 32 chars).
+ * Thrown when a stored 2FA secret cannot be decrypted with any configured key
+ * (missing key, rotated key without TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS, or
+ * tampered data). Callers turn it into a clear 503 instead of a 500 (DA-21).
+ */
+export class TwoFactorKeyError extends Error {}
+
+/**
+ * Returns a problem description when the 2FA key configuration is unsafe:
+ * missing, the .env.example placeholder, or shorter than 32 characters.
+ * Also validates TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS when it is set.
  */
 export function twoFactorKeyProblem(): string | null {
-  const raw = process.env.TWO_FACTOR_ENCRYPTION_KEY;
-  if (!raw) return 'TWO_FACTOR_ENCRYPTION_KEY is not set.';
-  if (raw.startsWith('change-me')) {
-    return 'TWO_FACTOR_ENCRYPTION_KEY still has the .env.example placeholder value.';
-  }
-  if (raw.length < 32) {
-    return 'TWO_FACTOR_ENCRYPTION_KEY must be at least 32 characters.';
-  }
-  return null;
+  const check = (name: string, raw: string | undefined, required: boolean) => {
+    if (!raw) return required ? `${name} is not set.` : null;
+    if (raw.startsWith('change-me')) {
+      return `${name} still has the .env.example placeholder value.`;
+    }
+    if (raw.length < 32) return `${name} must be at least 32 characters.`;
+    return null;
+  };
+  return (
+    check('TWO_FACTOR_ENCRYPTION_KEY', process.env.TWO_FACTOR_ENCRYPTION_KEY, true) ??
+    check(
+      'TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS',
+      process.env.TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS,
+      false,
+    )
+  );
 }
 
-function getTwoFactorKey(): Buffer {
-  const raw = process.env.TWO_FACTOR_ENCRYPTION_KEY;
-  if (!raw && process.env.NODE_ENV === 'production') {
-    throw new Error('TWO_FACTOR_ENCRYPTION_KEY must be set in production.');
+interface TwoFactorKey {
+  id: string;
+  key: Buffer;
+}
+
+function deriveKey(raw: string): TwoFactorKey {
+  return {
+    // Short, non-secret identifier so each stored secret records which key encrypted it
+    id: crypto.createHash('sha256').update(`kid:${raw}`).digest('hex').slice(0, 8),
+    key: crypto.createHash('sha256').update(raw).digest(),
+  };
+}
+
+/** Current key first, then the optional previous key (for rotation). No other fallback (DA-20). */
+function twoFactorKeys(): TwoFactorKey[] {
+  const keys: TwoFactorKey[] = [];
+  const current = process.env.TWO_FACTOR_ENCRYPTION_KEY;
+  const previous = process.env.TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS;
+  if (current) keys.push(deriveKey(current));
+  if (previous && previous !== current) keys.push(deriveKey(previous));
+  return keys;
+}
+
+function currentTwoFactorKey(): TwoFactorKey {
+  const [current] = twoFactorKeys();
+  if (!current || !process.env.TWO_FACTOR_ENCRYPTION_KEY) {
+    throw new TwoFactorKeyError('TWO_FACTOR_ENCRYPTION_KEY is not configured.');
   }
-  return crypto
-    .createHash('sha256')
-    .update(raw || process.env.HEALTHCHECK_TOKEN || 'superbee-dev-2fa-key')
-    .digest();
+  return current;
 }
 
 export function encryptTwoFactorSecret(plainSecret: string): string {
+  const { id, key } = currentTwoFactorKey();
   const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', getTwoFactorKey(), iv);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
   const encrypted = Buffer.concat([
     cipher.update(plainSecret, 'utf8'),
     cipher.final(),
   ]);
   const tag = cipher.getAuthTag();
-  return `enc:v1:${iv.toString('base64')}:${tag.toString('base64')}:${encrypted.toString('base64')}`;
+  return `enc:v2:${id}:${iv.toString('base64')}:${tag.toString('base64')}:${encrypted.toString('base64')}`;
+}
+
+function tryDecrypt(key: Buffer, ivB64: string, tagB64: string, dataB64: string): string | null {
+  try {
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(ivB64, 'base64'));
+    decipher.setAuthTag(Buffer.from(tagB64, 'base64'));
+    return Buffer.concat([
+      decipher.update(Buffer.from(dataB64, 'base64')),
+      decipher.final(),
+    ]).toString('utf8');
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Decrypts a stored 2FA secret. `needsReencrypt` is true when the secret was
+ * not encrypted with the current key (previous key, old v1 format, or legacy
+ * plaintext), so callers can upgrade it in place after a successful check.
+ */
+export function decryptTwoFactorSecretWithMeta(stored: string): {
+  secret: string;
+  needsReencrypt: boolean;
+} {
+  const keys = twoFactorKeys();
+  const currentId = keys[0]?.id;
+  if (stored.startsWith('enc:v2:')) {
+    const parts = stored.split(':');
+    if (parts.length !== 6) throw new TwoFactorKeyError('Invalid 2FA secret format.');
+    const [, , kid, iv, tag, data] = parts;
+    const match = keys.find((k) => k.id === kid);
+    const secret = match ? tryDecrypt(match.key, iv, tag, data) : null;
+    if (secret === null) {
+      throw new TwoFactorKeyError(
+        match
+          ? '2FA secret failed authentication with its key.'
+          : `No configured key matches 2FA key id ${kid}.`,
+      );
+    }
+    return { secret, needsReencrypt: kid !== currentId };
+  }
+  if (stored.startsWith('enc:v1:')) {
+    const parts = stored.split(':');
+    if (parts.length !== 5) throw new TwoFactorKeyError('Invalid 2FA secret format.');
+    for (const k of keys) {
+      const secret = tryDecrypt(k.key, parts[2], parts[3], parts[4]);
+      if (secret !== null) return { secret, needsReencrypt: true };
+    }
+    throw new TwoFactorKeyError('No configured key can decrypt this 2FA secret.');
+  }
+  // Legacy plaintext secret from before encryption at rest (DA-18)
+  return { secret: stored, needsReencrypt: true };
 }
 
 export function decryptTwoFactorSecret(stored: string): string {
-  if (!stored.startsWith('enc:v1:')) return stored;
-  const parts = stored.split(':');
-  if (parts.length !== 5) {
-    throw new UnauthorizedException('Invalid 2FA secret format.');
-  }
-  const iv = Buffer.from(parts[2], 'base64');
-  const tag = Buffer.from(parts[3], 'base64');
-  const data = Buffer.from(parts[4], 'base64');
-  const decipher = crypto.createDecipheriv('aes-256-gcm', getTwoFactorKey(), iv);
-  decipher.setAuthTag(tag);
-  return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
+  return decryptTwoFactorSecretWithMeta(stored).secret;
 }
 
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -218,6 +298,7 @@ export class AuthService {
   private readonly redis: Redis | null = null;
 
   private gateway: BoardGateway | null = null;
+  private readonly logger = new Logger(AuthService.name);
 
   constructor(
     private readonly prisma: PrismaService,
@@ -239,6 +320,38 @@ export class AuthService {
         // Fallback to in-memory rate limiting when Redis is offline
       });
       void this.redis.connect().catch(() => undefined);
+    }
+  }
+
+  /**
+   * DA-21: decrypt a user's 2FA secret; a key problem (rotated or missing key)
+   * is logged, audited and reported as 503 instead of an unhandled 500.
+   */
+  private async readTwoFactorSecret(
+    userId: number,
+    stored: string,
+    ipAddress?: string,
+  ): Promise<{ secret: string; needsReencrypt: boolean }> {
+    try {
+      return decryptTwoFactorSecretWithMeta(stored);
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      this.logger.error(
+        `2FA secret for user ${userId} cannot be decrypted (${reason}). ` +
+          'Check TWO_FACTOR_ENCRYPTION_KEY / TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS.',
+      );
+      await this.audit
+        .log({
+          actorId: userId,
+          action: 'AUTH_2FA_KEY_ERROR',
+          entityType: 'User',
+          entityId: userId,
+          metadata: { reason, ipAddress },
+        })
+        .catch(() => undefined);
+      throw new ServiceUnavailableException(
+        'Two-factor sign-in is temporarily unavailable. Please contact an administrator.',
+      );
     }
   }
 
@@ -312,8 +425,14 @@ export class AuthService {
     }
   }
 
-  /** F-06: count a failed sign-in against the source network. */
-  private async recordIpFailure(ip: string): Promise<void> {
+  /**
+   * F-06 / DA-22: atomically reserve one sign-in attempt for the source network
+   * BEFORE the password is checked (Redis INCR, or a synchronous in-memory
+   * increment), so parallel bursts cannot slip past the limit (DA-05).
+   * Returns the attempt count in the current window. Successful sign-ins give
+   * their reservation back via releaseIpAttempt, so only failures accumulate.
+   */
+  private async reserveIpAttempt(ip: string): Promise<number> {
     if (this.redis && this.redis.status === 'ready') {
       try {
         const rKey = `rlip:${ip}`;
@@ -321,7 +440,7 @@ export class AuthService {
         if (count === 1) {
           await this.redis.pexpire(rKey, LOCKOUT_WINDOW_MS);
         }
-        return;
+        return count;
       } catch {
         // fall through to in-memory counter
       }
@@ -335,23 +454,25 @@ export class AuthService {
     const entry = this.ipFailures.get(ip);
     if (!entry || entry.resetAt <= now) {
       this.ipFailures.set(ip, { count: 1, resetAt: now + LOCKOUT_WINDOW_MS });
-    } else {
-      entry.count += 1;
+      return 1;
     }
+    entry.count += 1;
+    return entry.count;
   }
 
-  private async getIpFailures(ip: string): Promise<number> {
+  private async releaseIpAttempt(ip: string): Promise<void> {
     if (this.redis && this.redis.status === 'ready') {
       try {
-        const v = await this.redis.get(`rlip:${ip}`);
-        return Number(v) || 0;
+        const rKey = `rlip:${ip}`;
+        const left = await this.redis.decr(rKey);
+        if (left <= 0) await this.redis.del(rKey);
+        return;
       } catch {
         // fall through
       }
     }
     const entry = this.ipFailures.get(ip);
-    if (!entry || entry.resetAt <= Date.now()) return 0;
-    return entry.count;
+    if (entry && entry.count > 0) entry.count -= 1;
   }
 
   /** True when this user has an active session or a recent successful login from this IP. */
@@ -402,10 +523,13 @@ export class AuthService {
       },
     });
 
-    // F-06: password-spraying guard. Once a network has too many failures, only
-    // accounts that have signed in from that network before may keep trying.
-    // Known accounts are still protected by the per-account lockout above.
-    if ((await this.getIpFailures(ipKey)) >= MAX_IP_FAILURES) {
+    // F-06 / DA-22: password-spraying guard. Every attempt reserves a slot for
+    // its network first; once a network is over the limit, only accounts that
+    // have signed in from that network before may keep trying (they remain
+    // protected by the per-account lockout above), so one address can neither
+    // spray the staff list nor lock everyone out (DA-04).
+    const ipAttempts = await this.reserveIpAttempt(ipKey);
+    if (ipAttempts > MAX_IP_FAILURES) {
       const known =
         user && user.isActive ? await this.isKnownLoginIp(user.id, ipKey) : false;
       if (!known) {
@@ -425,7 +549,6 @@ export class AuthService {
 
     if (!user || !user.isActive) {
       await argon2.verify(DUMMY_ARGON2_HASH, password).catch(() => false);
-      await this.recordIpFailure(ipKey);
       await this.audit.log({
         action: 'AUTH_LOGIN_FAILED',
         entityType: 'User',
@@ -437,7 +560,6 @@ export class AuthService {
 
     const valid = await this.verifyPassword(user.passwordHash, password);
     if (!valid) {
-      await this.recordIpFailure(ipKey);
       await this.audit.log({
         actorId: user.id,
         action: 'AUTH_LOGIN_FAILED',
@@ -449,7 +571,11 @@ export class AuthService {
     }
 
     if (user.twoFactorEnabled && user.twoFactorSecret) {
-      const plainSecret = decryptTwoFactorSecret(user.twoFactorSecret);
+      const { secret: plainSecret, needsReencrypt } = await this.readTwoFactorSecret(
+        user.id,
+        user.twoFactorSecret,
+        ipAddress,
+      );
       const matchedStep = totpCode ? matchTotpStep(plainSecret, totpCode) : null;
       if (
         matchedStep === null ||
@@ -457,7 +583,11 @@ export class AuthService {
           user.twoFactorLastStep !== undefined &&
           matchedStep <= user.twoFactorLastStep)
       ) {
-        await this.recordIpFailure(ipKey);
+        if (!totpCode) {
+          // Correct password, code not sent yet: the normal first step of a 2FA
+          // sign-in, so it does not count against the network limit.
+          await this.releaseIpAttempt(ipKey);
+        }
         await this.audit.log({
           actorId: user.id,
           action: 'AUTH_2FA_FAILED',
@@ -473,11 +603,18 @@ export class AuthService {
       }
       await this.prisma.user.update({
         where: { id: user.id },
-        data: { twoFactorLastStep: matchedStep },
+        data: {
+          twoFactorLastStep: matchedStep,
+          // Lazy key rotation: re-encrypt with the current key after a good code
+          ...(needsReencrypt
+            ? { twoFactorSecret: encryptTwoFactorSecret(plainSecret) }
+            : {}),
+        },
       });
     }
 
     await this.clearFailures(rateKey);
+    await this.releaseIpAttempt(ipKey);
     // Prune expired sessions opportunistically (F-15)
     await this.prisma.session
       .deleteMany({ where: { expiresAt: { lt: new Date() } } })
@@ -616,10 +753,22 @@ export class AuthService {
       );
     }
     const secret = generateBase32Secret();
+    let encryptedSecret: string;
+    try {
+      encryptedSecret = encryptTwoFactorSecret(secret);
+    } catch (err) {
+      if (err instanceof TwoFactorKeyError) {
+        this.logger.error(`2FA setup unavailable: ${err.message}`);
+        throw new ServiceUnavailableException(
+          'Two-factor authentication is not configured on this server. Please contact an administrator.',
+        );
+      }
+      throw err;
+    }
     await this.prisma.user.update({
       where: { id: userId },
       data: {
-        twoFactorSecret: encryptTwoFactorSecret(secret),
+        twoFactorSecret: encryptedSecret,
         twoFactorEnabled: false,
         twoFactorLastStep: null,
       },
@@ -639,7 +788,10 @@ export class AuthService {
     }
     const attemptKey = `2fa:${userId}`;
     await this.reserveLoginAttempt(attemptKey, MAX_TWO_FACTOR_ATTEMPTS);
-    const plainSecret = decryptTwoFactorSecret(user.twoFactorSecret);
+    const { secret: plainSecret } = await this.readTwoFactorSecret(
+      userId,
+      user.twoFactorSecret,
+    );
     const matchedStep = matchTotpStep(plainSecret, totpCode);
     if (matchedStep === null) {
       throw new BadRequestException('Invalid verification code.');
@@ -665,7 +817,10 @@ export class AuthService {
     }
     const attemptKey = `2fa:${userId}`;
     await this.reserveLoginAttempt(attemptKey, MAX_TWO_FACTOR_ATTEMPTS);
-    const plainSecret = decryptTwoFactorSecret(user.twoFactorSecret);
+    const { secret: plainSecret } = await this.readTwoFactorSecret(
+      userId,
+      user.twoFactorSecret,
+    );
     const matchedStep = matchTotpStep(plainSecret, totpCode);
     // Reject codes from a time step that was already used (replay protection, DA-12)
     if (

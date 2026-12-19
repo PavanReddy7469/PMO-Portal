@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import {
   BadRequestException,
   ForbiddenException,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { AppRole } from '@prisma/client';
@@ -9,6 +10,8 @@ import * as argon2 from 'argon2';
 import {
   AuthService,
   MAX_IP_FAILURES,
+  TwoFactorKeyError,
+  decryptTwoFactorSecretWithMeta,
   encryptTwoFactorSecret,
   generateTotpCode,
   twoFactorKeyProblem,
@@ -304,5 +307,162 @@ describe('Pre-deploy fixes: subtasks (DA-10, DA-17)', () => {
       svc(prisma).createSubtask(1, pm, { title: 'x', assigneeId: 99 }),
     ).rejects.toThrow('Assignee must be a member of this project.');
     expect(prisma.subtask.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('Audit 2c18af7 follow-ups (DA-05/22, DA-20, DA-21, DA-11, DA-14)', () => {
+  const withEnv = async (vars: Record<string, string | undefined>, fn: () => Promise<void> | void) => {
+    const saved: Record<string, string | undefined> = {};
+    for (const k of Object.keys(vars)) {
+      saved[k] = process.env[k];
+      if (vars[k] === undefined) delete process.env[k];
+      else process.env[k] = vars[k];
+    }
+    try {
+      await fn();
+    } finally {
+      for (const k of Object.keys(saved)) {
+        if (saved[k] === undefined) delete process.env[k];
+        else process.env[k] = saved[k];
+      }
+    }
+  };
+
+  it('DA-05/DA-22: 60 PARALLEL attempts with distinct usernames from one IP are throttled after the limit', async () => {
+    const prisma: any = {
+      user: { findFirst: vi.fn().mockResolvedValue(null) },
+      session: { findFirst: vi.fn().mockResolvedValue(null) },
+      auditLog: { findFirst: vi.fn().mockResolvedValue(null) },
+    };
+    const auth = new AuthService(prisma, { log: vi.fn() } as any);
+    const results = await Promise.allSettled(
+      Array.from({ length: 60 }, (_, i) => auth.login(`spray${i}`, 'x', 'ua', '10.7.7.7')),
+    );
+    const unauthorized = results.filter(
+      (r) => r.status === 'rejected' && r.reason instanceof UnauthorizedException,
+    ).length;
+    const throttled = results.filter(
+      (r) => r.status === 'rejected' && r.reason instanceof ForbiddenException,
+    ).length;
+    expect(unauthorized).toBe(MAX_IP_FAILURES);
+    expect(throttled).toBe(60 - MAX_IP_FAILURES);
+  });
+
+  it('DA-20: no fallback key: encryption fails without TWO_FACTOR_ENCRYPTION_KEY even if HEALTHCHECK_TOKEN is set', async () => {
+    await withEnv({ TWO_FACTOR_ENCRYPTION_KEY: undefined, HEALTHCHECK_TOKEN: 'hc-token' }, () => {
+      expect(() => encryptTwoFactorSecret('JBSWY3DPEHPK3PXP')).toThrow(TwoFactorKeyError);
+    });
+  });
+
+  it('DA-21: key rotation with TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS keeps 2FA logins working and re-encrypts with the new key', async () => {
+    const oldKey = 'old-key-0123456789abcdef0123456789abcdef';
+    const newKey = 'new-key-fedcba9876543210fedcba9876543210';
+    const secret = 'JBSWY3DPEHPK3PXP';
+    let stored = '';
+    await withEnv({ TWO_FACTOR_ENCRYPTION_KEY: oldKey }, () => {
+      stored = encryptTwoFactorSecret(secret);
+    });
+    const hash = await argon2.hash('Correct-Horse-2026');
+    const prismaFor = () => ({
+      user: {
+        findFirst: vi.fn().mockResolvedValue({
+          ...user(11),
+          isActive: true,
+          passwordHash: hash,
+          twoFactorEnabled: true,
+          twoFactorSecret: stored,
+          twoFactorLastStep: null,
+        }),
+        update: vi.fn().mockResolvedValue({}),
+      },
+      session: {
+        findFirst: vi.fn().mockResolvedValue(null),
+        deleteMany: vi.fn().mockResolvedValue({}),
+        create: vi.fn().mockResolvedValue({}),
+      },
+      auditLog: { findFirst: vi.fn().mockResolvedValue(null) },
+    });
+
+    // Rotated WITHOUT the previous key: clear 503, not an unhandled 500
+    await withEnv({ TWO_FACTOR_ENCRYPTION_KEY: newKey, TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS: undefined }, async () => {
+      const auth = new AuthService(prismaFor() as any, { log: vi.fn().mockResolvedValue({}) } as any);
+      await expect(
+        auth.login('u11', 'Correct-Horse-2026', 'ua', '10.2.2.2', generateTotpCode(secret, Math.floor(Date.now() / 30000))),
+      ).rejects.toThrow(ServiceUnavailableException);
+    });
+
+    // Rotated WITH the previous key: login works and the secret is upgraded to the new key
+    await withEnv({ TWO_FACTOR_ENCRYPTION_KEY: newKey, TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS: oldKey }, async () => {
+      const prisma = prismaFor();
+      const auth = new AuthService(prisma as any, { log: vi.fn().mockResolvedValue({}) } as any);
+      const ok = await auth.login('u11', 'Correct-Horse-2026', 'ua', '10.2.2.3', generateTotpCode(secret, Math.floor(Date.now() / 30000)));
+      expect(ok.user.id).toBe(11);
+      const upgraded = prisma.user.update.mock.calls[0][0].data.twoFactorSecret as string;
+      expect(upgraded).toMatch(/^enc:v2:/);
+      expect(upgraded.split(':')[2]).not.toBe(stored.split(':')[2]);
+      expect(decryptTwoFactorSecretWithMeta(upgraded)).toEqual({ secret, needsReencrypt: false });
+    });
+  });
+
+  it('DA-21: old v1 secrets still decrypt and are flagged for re-encryption', async () => {
+    await withEnv({ TWO_FACTOR_ENCRYPTION_KEY: 'v1-key-0123456789abcdef0123456789abcdef' }, () => {
+      const crypto = require('node:crypto');
+      const key = crypto.createHash('sha256').update(process.env.TWO_FACTOR_ENCRYPTION_KEY).digest();
+      const iv = crypto.randomBytes(12);
+      const c = crypto.createCipheriv('aes-256-gcm', key, iv);
+      const data = Buffer.concat([c.update('JBSWY3DPEHPK3PXP', 'utf8'), c.final()]);
+      const v1 = `enc:v1:${iv.toString('base64')}:${c.getAuthTag().toString('base64')}:${data.toString('base64')}`;
+      expect(decryptTwoFactorSecretWithMeta(v1)).toEqual({ secret: 'JBSWY3DPEHPK3PXP', needsReencrypt: true });
+    });
+  });
+
+  it('DA-11: duplicate username returns 409 even when the password is also weak, and a create race maps P2002 to 409', async () => {
+    const { UsersService } = await import('../src/users/users.service');
+    const { ConflictException } = await import('@nestjs/common');
+    const { Prisma } = await import('@prisma/client');
+    const dupPrisma: any = { user: { findFirst: vi.fn().mockResolvedValue({ id: 3 }) } };
+    const users = new UsersService(dupPrisma, { hashPassword: vi.fn() } as any, { log: vi.fn() } as any);
+    await expect(
+      users.createUser(1, { username: 'pm_user', email: 'x@sb.test', name: 'X', password: 'weak' } as any),
+    ).rejects.toThrow(ConflictException);
+
+    const racePrisma: any = {
+      user: {
+        findFirst: vi.fn().mockResolvedValue(null),
+        create: vi.fn().mockRejectedValue(
+          new Prisma.PrismaClientKnownRequestError('dup', { code: 'P2002', clientVersion: 'test' }),
+        ),
+      },
+    };
+    const users2 = new UsersService(racePrisma, { hashPassword: vi.fn().mockResolvedValue('h') } as any, { log: vi.fn() } as any);
+    await expect(
+      users2.createUser(1, { username: 'newbie', email: 'n@sb.test', name: 'N', password: 'Strong-Pass-2026!' } as any),
+    ).rejects.toThrow(ConflictException);
+  });
+
+  it('DA-14: handshake middleware rejects a bad Origin before the connection is accepted', async () => {
+    const prisma: any = {
+      session: {
+        findUnique: vi.fn().mockResolvedValue({
+          expiresAt: new Date(Date.now() + 60_000),
+          lastActivityAt: new Date(),
+          user: { ...user(3), isActive: true },
+        }),
+      },
+    };
+    const gw = new BoardGateway(prisma, {} as any, {} as any);
+    let middleware: any;
+    gw.afterInit({ use: (fn: any) => (middleware = fn) } as any);
+    const run = (origin: string) =>
+      new Promise<{ err?: Error; data: any }>((resolve) => {
+        const socket: any = { handshake: { headers: { cookie: 'sb_session=abc', origin, host: 'localhost:3002' } }, data: {} };
+        middleware(socket, (err?: Error) => resolve({ err, data: socket.data }));
+      });
+    const bad = await run('https://evil.example');
+    expect(bad.err).toBeInstanceOf(Error);
+    expect(bad.data.user).toBeUndefined();
+    const good = await run('http://localhost:5173');
+    expect(good.err).toBeUndefined();
+    expect(good.data.user.id).toBe(3);
   });
 });

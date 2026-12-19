@@ -45,14 +45,14 @@ export class UsersService {
     if (!username || !email || !input.name.trim()) {
       throw new BadRequestException('Username, email, and name are required.');
     }
-    validatePasswordStrength(input.password);
-
+    // DA-11: report a duplicate as 409 before any other validation
     const existing = await this.prisma.user.findFirst({
       where: { OR: [{ username }, { email }] },
     });
     if (existing) {
       throw new ConflictException('Username or email already exists.');
     }
+    validatePasswordStrength(input.password);
 
     const passwordHash = await this.authService.hashPassword(input.password);
     const isLdap = Boolean(input.isLdap);
@@ -60,32 +60,44 @@ export class UsersService {
     // BR-35: A new account, other than an LDAP one, must set its own password.
     const mustChangePassword = !isLdap;
 
-    const user = await this.prisma.user.create({
-      data: {
-        username,
-        email,
-        name: input.name.trim(),
-        employeeId: input.employeeId?.trim() || null,
-        passwordHash,
-        appRole: input.appRole ?? AppRole.USER,
-        isLdap,
-        mustChangePassword,
-        isActive: true,
-      },
-      select: {
-        id: true,
-        username: true,
-        email: true,
-        name: true,
-        employeeId: true,
-        appRole: true,
-        isActive: true,
-        mustChangePassword: true,
-        isLdap: true,
-        notificationPreference: true,
-        createdAt: true,
-      },
-    });
+    let user;
+    try {
+      user = await this.prisma.user.create({
+        data: {
+          username,
+          email,
+          name: input.name.trim(),
+          employeeId: input.employeeId?.trim() || null,
+          passwordHash,
+          appRole: input.appRole ?? AppRole.USER,
+          isLdap,
+          mustChangePassword,
+          isActive: true,
+        },
+        select: {
+          id: true,
+          username: true,
+          email: true,
+          name: true,
+          employeeId: true,
+          appRole: true,
+          isActive: true,
+          mustChangePassword: true,
+          isLdap: true,
+          notificationPreference: true,
+          createdAt: true,
+        },
+      });
+    } catch (err) {
+      // Concurrent create of the same username/email (DA-11)
+      if (
+        err instanceof Prisma.PrismaClientKnownRequestError &&
+        err.code === 'P2002'
+      ) {
+        throw new ConflictException('Username or email already exists.');
+      }
+      throw err;
+    }
 
     await this.audit.log({
       actorId,

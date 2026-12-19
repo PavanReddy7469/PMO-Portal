@@ -8,25 +8,36 @@ import {
   Patch,
   Post,
 } from '@nestjs/common';
-import { IsBoolean, IsInt, IsNotEmpty, IsOptional, IsString } from 'class-validator';
+import {
+  IsBoolean,
+  IsInt,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  MaxLength,
+} from 'class-validator';
 import { AuthenticatedUser, CurrentUser } from '../auth/roles.decorator';
 import { HierarchyService } from './hierarchy.service';
 
 class CreateMilestoneDto {
   @IsString()
   @IsNotEmpty()
+  @MaxLength(300)
   title!: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(20000)
   description?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(40)
   startDate?: string | null;
 
   @IsOptional()
   @IsString()
+  @MaxLength(40)
   dueDate?: string | null;
 
   @IsOptional()
@@ -55,6 +66,7 @@ class UpdateMilestoneDto extends CreateMilestoneDto {
 class CreateTaskListDto {
   @IsString()
   @IsNotEmpty()
+  @MaxLength(300)
   title!: string;
 
   @IsOptional()
@@ -69,6 +81,7 @@ class CreateTaskListDto {
 class UpdateTaskListDto {
   @IsOptional()
   @IsString()
+  @MaxLength(300)
   title?: string;
 
   @IsOptional()

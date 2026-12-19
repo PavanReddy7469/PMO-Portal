@@ -66,6 +66,7 @@ class CreateUserDto {
 class UpdateUserDto {
   @IsOptional()
   @IsString()
+  @MaxLength(120)
   name?: string;
 
   @IsOptional()
@@ -74,6 +75,7 @@ class UpdateUserDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(40)
   employeeId?: string | null;
 
   @IsOptional()

@@ -20,6 +20,7 @@ import {
   IsOptional,
   IsString,
   MinLength,
+  MaxLength,
 } from 'class-validator';
 import { Request, Response } from 'express';
 import { AuthService } from './auth.service';
@@ -35,10 +36,12 @@ import { formatUserDisplayName } from '@superbee/shared';
 class LoginDto {
   @IsString()
   @IsNotEmpty()
+  @MaxLength(160)
   username!: string;
 
   @IsString()
   @IsNotEmpty()
+  @MaxLength(256)
   password!: string;
 
   @IsOptional()
@@ -55,6 +58,7 @@ class TotpCodeDto {
 class ChangePasswordDto {
   @IsString()
   @IsNotEmpty()
+  @MaxLength(256)
   currentPassword!: string;
 
   @IsString()
@@ -65,6 +69,7 @@ class ChangePasswordDto {
 class CreateTokenDto {
   @IsString()
   @IsNotEmpty()
+  @MaxLength(100)
   name!: string;
 
   @IsOptional()
