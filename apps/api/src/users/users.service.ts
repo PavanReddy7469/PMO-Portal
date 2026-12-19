@@ -206,6 +206,46 @@ export class UsersService {
   }
 
   /**
+   * DA-26: an Administrator clears another user's 2FA so they can sign in with
+   * their password and enrol again. Refused for your own account, so a hijacked
+   * admin session cannot strip its own second factor (see DA-01). Existing
+   * sessions and live sockets of the target user are ended, and the action is
+   * written to the audit log.
+   */
+  async resetTwoFactor(actorId: number, userId: number) {
+    if (actorId === userId) {
+      throw new BadRequestException(
+        'You cannot reset your own two-factor authentication. Ask another administrator, or disable it from your account settings.',
+      );
+    }
+    const existing = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!existing) {
+      throw new NotFoundException('User not found.');
+    }
+    const hadTwoFactor = Boolean(existing.twoFactorEnabled || existing.twoFactorSecret);
+    await this.prisma.$transaction([
+      this.prisma.user.update({
+        where: { id: userId },
+        data: {
+          twoFactorEnabled: false,
+          twoFactorSecret: null,
+          twoFactorLastStep: null,
+        },
+      }),
+      this.prisma.session.deleteMany({ where: { userId } }),
+    ]);
+    this.authService.disconnectUser(userId);
+    await this.audit.log({
+      actorId,
+      action: 'USER_2FA_RESET',
+      entityType: 'User',
+      entityId: userId,
+      metadata: { hadTwoFactor },
+    });
+    return { ok: true, twoFactorEnabled: false };
+  }
+
+  /**
    * BR-35: An Administrator setting someone else's password sets mustChangePassword = true.
    */
   async resetPassword(actorId: number, userId: number, newPassword: string) {

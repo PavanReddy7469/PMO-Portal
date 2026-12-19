@@ -134,4 +134,18 @@ export class UsersController {
   ) {
     return this.usersService.resetPassword(actor.id, id, dto.newPassword);
   }
+
+  /**
+   * DA-26: recovery for a user whose 2FA cannot be used (lost device, or a
+   * secret that can no longer be decrypted). Administrators only, audited,
+   * and never for your own account.
+   */
+  @RequireAppRoles(AppRole.ADMINISTRATOR)
+  @Post(':id/2fa/reset')
+  resetTwoFactor(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id', ParseIntPipe) id: number,
+  ) {
+    return this.usersService.resetTwoFactor(actor.id, id);
+  }
 }

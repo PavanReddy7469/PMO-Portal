@@ -84,7 +84,9 @@ async function main() {
     }
     if (r.unreadable.length > 0) {
       console.error(
-        '[2fa:reencrypt] Keep TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS configured. Unreadable users must disable and re-enrol 2FA (an admin can clear it).',
+        '[2fa:reencrypt] Keep TWO_FACTOR_ENCRYPTION_KEY_PREVIOUS configured until this reports 0 unreadable. ' +
+          'For a user whose secret cannot be recovered, another administrator can clear their 2FA with ' +
+          'POST /api/users/<id>/2fa/reset (audited); the user then signs in with their password and enrols again.',
       );
       process.exitCode = 1;
     }

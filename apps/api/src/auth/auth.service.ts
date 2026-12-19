@@ -29,7 +29,11 @@ export const MAX_IP_FAILURES = 20;
 // new account may still make its FIRST sign-in until this higher bar, so a
 // new employee is not locked out while someone on that network is throttled.
 // Unknown usernames and unknown networks stay at MAX_IP_FAILURES (DA-22).
-export const MAX_IP_FAILURES_FIRST_LOGIN = 100;
+export const MAX_IP_FAILURES_FIRST_LOGIN = 40;
+// DA-25: while a network is throttled, each never-used account gets only this
+// many first-sign-in attempts per window, so the allowance cannot be used to
+// guess initial passwords across all unused accounts.
+export const MAX_FIRST_LOGIN_ATTEMPTS_PER_ACCOUNT = 3;
 const KNOWN_NETWORK_CACHE_MS = 5 * 60 * 1000;
 const KNOWN_IP_LOOKBACK_MS = 90 * 24 * 60 * 60 * 1000;
 const MAX_TWO_FACTOR_ATTEMPTS = 5;
@@ -585,6 +589,17 @@ export class AuthService {
       ) {
         allowed =
           !(await this.hasEverSignedIn(user.id)) && (await this.isKnownNetwork(ipKey));
+        if (allowed) {
+          // DA-25: cap first-sign-in attempts per account (reserved atomically)
+          try {
+            await this.reserveLoginAttempt(
+              `first:${user.id}`,
+              MAX_FIRST_LOGIN_ATTEMPTS_PER_ACCOUNT,
+            );
+          } catch {
+            allowed = false;
+          }
+        }
       }
       if (!allowed) {
         await argon2.verify(DUMMY_ARGON2_HASH, password).catch(() => false);

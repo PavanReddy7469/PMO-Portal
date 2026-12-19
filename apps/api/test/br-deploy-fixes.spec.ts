@@ -632,3 +632,102 @@ describe('Audit 7be7985 follow-ups (DA-23, DA-24, DA-04, DA-16, DA-21)', () => {
     }
   });
 });
+
+describe('Audit f834190 follow-ups (DA-25, DA-26)', () => {
+  it('DA-25: a never-used account gets only 3 first-sign-in attempts on a throttled network', async () => {
+    const { MAX_FIRST_LOGIN_ATTEMPTS_PER_ACCOUNT } = await import('../src/auth/auth.service');
+    expect(MAX_FIRST_LOGIN_ATTEMPTS_PER_ACCOUNT).toBe(3);
+    const hash = await argon2.hash('Correct-Horse-2026');
+    const fresh = (id: number) => ({ ...user(id), username: `fresh${id}`, isActive: true, passwordHash: hash, twoFactorEnabled: false });
+    const ip = '10.60.0.1';
+    const prisma: any = {
+      user: {
+        findFirst: vi.fn(async ({ where }: any) => {
+          const m = /^fresh(\d+)$/.exec(where.OR[0].username);
+          return m ? fresh(Number(m[1])) : null;
+        }),
+      },
+      session: { findFirst: vi.fn().mockResolvedValue(null), deleteMany: vi.fn().mockResolvedValue({}), create: vi.fn().mockResolvedValue({}) },
+      auditLog: {
+        findFirst: vi.fn(async ({ where }: any) => (!where.actorId && where.metadata?.equals === ip ? { id: 1 } : null)),
+      },
+    };
+    const auth = new AuthService(prisma, { log: vi.fn() } as any);
+    for (let i = 0; i < MAX_IP_FAILURES; i++) {
+      await expect(auth.login(`nobody${i}`, 'x', 'ua', ip)).rejects.toThrow(UnauthorizedException);
+    }
+    // guessing against one never-used account: 3 tries, then refused even with the right password
+    for (let i = 0; i < 3; i++) {
+      await expect(auth.login('fresh50', 'wrong-guess', 'ua', ip)).rejects.toThrow(UnauthorizedException);
+    }
+    await expect(auth.login('fresh50', 'Correct-Horse-2026', 'ua', ip)).rejects.toThrow(/from your network/);
+    // a real new employee who types the right password still gets in
+    const ok = await auth.login('fresh51', 'Correct-Horse-2026', 'ua', ip);
+    expect(ok.user.id).toBe(51);
+  });
+
+  it('DA-25: the first-sign-in allowance stops at the network cap (40)', async () => {
+    const { MAX_IP_FAILURES_FIRST_LOGIN } = await import('../src/auth/auth.service');
+    expect(MAX_IP_FAILURES_FIRST_LOGIN).toBe(40);
+    const hash = await argon2.hash('Correct-Horse-2026');
+    const ip = '10.61.0.1';
+    const prisma: any = {
+      user: {
+        findFirst: vi.fn(async ({ where }: any) => {
+          const m = /^fresh(\d+)$/.exec(where.OR[0].username);
+          return m ? { ...user(Number(m[1])), isActive: true, passwordHash: hash, twoFactorEnabled: false } : null;
+        }),
+      },
+      session: { findFirst: vi.fn().mockResolvedValue(null) },
+      auditLog: { findFirst: vi.fn(async ({ where }: any) => (!where.actorId ? { id: 1 } : null)) },
+    };
+    const auth = new AuthService(prisma, { log: vi.fn() } as any);
+    const outcomes: string[] = [];
+    for (let i = 0; i < 60; i++) {
+      try {
+        await auth.login(`fresh${100 + i}`, 'wrong-guess', 'ua', ip);
+      } catch (e: any) {
+        outcomes.push(e instanceof ForbiddenException ? '403' : '401');
+      }
+    }
+    // one guess each against 60 never-used accounts: only the first 40 network attempts are answered
+    expect(outcomes.filter((o) => o === '401').length).toBe(MAX_IP_FAILURES_FIRST_LOGIN);
+    expect(outcomes.filter((o) => o === '403').length).toBe(60 - MAX_IP_FAILURES_FIRST_LOGIN);
+  });
+
+  it('DA-26: an administrator can clear another user\'s 2FA (audited), never their own', async () => {
+    const { UsersService } = await import('../src/users/users.service');
+    const { NotFoundException } = await import('@nestjs/common');
+    const { UsersController } = await import('../src/users/users.controller');
+    const { REQUIRED_APP_ROLES_KEY } = await import('../src/auth/roles.decorator');
+    const { AppRole } = await import('@prisma/client');
+    // route is administrator-only
+    const roles = Reflect.getMetadata(REQUIRED_APP_ROLES_KEY, UsersController.prototype.resetTwoFactor);
+    expect(roles).toEqual([AppRole.ADMINISTRATOR]);
+
+    const audit = { log: vi.fn() };
+    const auth = { disconnectUser: vi.fn() };
+    const prisma: any = {
+      user: {
+        findUnique: vi.fn(async ({ where }: any) =>
+          where.id === 7 ? { id: 7, twoFactorEnabled: true, twoFactorSecret: 'enc:v2:dead:AA:AA:AA' } : null,
+        ),
+        update: vi.fn((args: any) => ({ op: 'update', args })),
+      },
+      session: { deleteMany: vi.fn((args: any) => ({ op: 'deleteSessions', args })) },
+      $transaction: vi.fn(async (ops: any[]) => ops),
+    };
+    const svc = new UsersService(prisma, auth as any, audit as any);
+    await expect(svc.resetTwoFactor(1, 1)).rejects.toThrow(BadRequestException);
+    await expect(svc.resetTwoFactor(1, 999)).rejects.toThrow(NotFoundException);
+    const r = await svc.resetTwoFactor(1, 7);
+    expect(r).toEqual({ ok: true, twoFactorEnabled: false });
+    expect(prisma.user.update).toHaveBeenCalledWith({
+      where: { id: 7 },
+      data: { twoFactorEnabled: false, twoFactorSecret: null, twoFactorLastStep: null },
+    });
+    expect(prisma.session.deleteMany).toHaveBeenCalledWith({ where: { userId: 7 } });
+    expect(auth.disconnectUser).toHaveBeenCalledWith(7);
+    expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ actorId: 1, action: 'USER_2FA_RESET', entityId: 7 }));
+  });
+});
